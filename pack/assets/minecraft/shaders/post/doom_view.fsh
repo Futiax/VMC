@@ -2,7 +2,7 @@
 #extension GL_ARB_separate_shader_objects : require
 
 // GENERE par tools/doom/gen_level.py, ne pas editer.
-// Dessine le niveau E1M1 (Freedoom) tel que le moteur du serveur l'envoie (camera, hauteurs
+// Dessine le niveau en cours (E1M1, E1M2, Freedoom) tel que le moteur du serveur l'envoie (camera, hauteurs
 // et lumieres des secteurs, objets, arme, HUD), vu avec la rotation de la camera lue cote client.
 // Un rayon par pixel, de secteur en secteur, puis les sprites devant le premier obstacle.
 
@@ -18,10 +18,12 @@ const ivec3 SIG[4] = ivec3[4](ivec3(197, 197, 44), ivec3(109, 176, 21), ivec3(20
 
 const vec2 OUT_SIZE = vec2(640.0, 360.0);
 const int DATA_W = 1024, STATE_W = 64;
-const int SEC0 = 0, EDGE0 = 1274, NODE0 = 21393, SS0 = 25479, TEX0 = 26161, SPR0 = 26789;
+const int TEX0 = 72811, SPR0 = 73959, N_MAPS = 2, MAP_STRIDE = 6;
 const int SEC_STRIDE = 7, EDGE_STRIDE = 11, NODE_STRIDE = 6;
 const int TEX_STRIDE = 4, SPR_STRIDE = 6;
-const int ROOT_NODE = 680, SKY_TEX = 0, SKY = -2, NO_TEX = -1;
+const int SKY = -2, NO_TEX = -1;
+// tables du niveau en cours (E1M1, E1M2), lues dans l'en-tete de doom_level au debut de main()
+int SEC0 = 0, EDGE0 = 0, NODE0 = 0, SS0 = 0, ROOT_NODE = 0, SKY_TEX = 0;
 const int V_X = 6, V_Y = 8, V_Z = 10, V_HEALTH = 12, V_ARMOR = 13;
 const int V_AMMO = 14, V_PAL = 16, V_PSP = 17, V_FLASH = 21;
 const int V_NSEC = 25, V_NTH = 26, V_FLAGS = 27, V_FRAGS = 28, V_SEC = 29;
@@ -181,6 +183,9 @@ void main() {
     }
     PAL = clamp(S(V_PAL), 0, 13);
     EXTRA = S(V_FLAGS) >> 8;
+    int head = clamp((S(V_FLAGS) >> 4) & 15, 0, N_MAPS - 1) * MAP_STRIDE;
+    SEC0 = I(head); EDGE0 = I(head + 1); NODE0 = I(head + 2); SS0 = I(head + 3);
+    ROOT_NODE = I(head + 4); SKY_TEX = I(head + 5);
 
     // rayon : vue -> monde Minecraft (transposee de ModelViewMat) -> Doom (x est, y nord, z haut)
     vec2 screen = vec2(textureSize(SrcSampler, 0));

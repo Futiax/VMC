@@ -32,7 +32,7 @@ engine:
 # Niveau Doom (textures de donnees + shader doom_view) depuis le WAD Freedoom
 WAD ?= /usr/share/games/doom/freedoom1.wad
 level:
-	python3 tools/doom/gen_level.py $(WAD) E1M1
+	python3 tools/doom/gen_level.py $(WAD)
 
 # mcmm (VMC) recompile depuis src/main/resources/natives/mcmm.c
 natives:

@@ -31,6 +31,10 @@ ATLAS_W = 4096
 STATE_W = 64            # cible « state » : 64 x 64 valeurs de 16 bits decodees de la balise
 OUT_W, OUT_H = 640, 360  # resolution du rendu, etiree a l'ecran
 SEC_STRIDE, EDGE_STRIDE, NODE_STRIDE, TEX_STRIDE, SPR_STRIDE = 7, 11, 6, 4, 6
+MAP_STRIDE = 6           # en-tete par niveau : SEC0, EDGE0, NODE0, SS0, ROOT_NODE, SKY_TEX
+# La campagne, dans l'ordre. Le moteur (native/doommc_engine.c, N_MAPS) enchaine le meme nombre de
+# niveaux de l'episode 1 : garder les deux d'accord.
+DEFAULT_MAPS = ["E1M1", "E1M2"]
 NO_TEX, SKY = -1, -2
 
 
@@ -56,11 +60,11 @@ def pack_atlas(images):
     return atlas, pos
 
 
-def build(wad, mapname):
-    lv = wad.level(mapname)
+def build(wad, mapnames):
+    """Plusieurs niveaux dans doom_level.png : en tete, MAP_STRIDE entiers par niveau (debuts de ses
+    tables + noeud racine + ciel) ; textures et sprites partages. Le shader choisit le niveau d'apres
+    le numero que le moteur envoie (bits 4-7 de V_FLAGS)."""
     defs = wad.textures()
-    sky_name = "SKY%c" % mapname[1] if mapname.startswith("E") else "SKY1"
-
     names, images = [], []
 
     def tex_id(name, flat=False):
@@ -78,38 +82,44 @@ def build(wad, mapname):
             names.append(key)
         return names.index(key)
 
-    sky = tex_id(sky_name)
-    verts = lv["vertexes"]
-    sides = lv["sidedefs"]
-    sectors = lv["sectors"]
+    maps = []
+    for mapname in mapnames:
+        lv = wad.level(mapname)
+        sky = tex_id("SKY%c" % mapname[1] if mapname.startswith("E") else "SKY1")
+        verts = lv["vertexes"]
+        sides = lv["sidedefs"]
+        sectors = lv["sectors"]
 
-    # bords de chaque secteur, orientes pour que le secteur soit a DROITE (comme le cote avant
-    # d'une ligne Doom de v1 vers v2) ; le cote arriere donne le bord inverse
-    edges = [[] for _ in sectors]
-    for v1, v2, flags, _, _, front, back in lv["linedefs"]:
-        for side, other, a, b in ((front, back, v1, v2), (back, front, v2, v1)):
-            if side == 0xFFFF:
-                continue
-            xo, yo, upper, lower, mid, sec = sides[side]
-            other_sec = sides[other][5] if other != 0xFFFF else -1
-            ax, ay = verts[a]
-            bx, by = verts[b]
-            edges[sec].append([ax, ay, bx - ax, by - ay, other_sec, tex_id(upper), tex_id(lower),
-                               tex_id(mid), xo, yo, flags])
+        # bords de chaque secteur, orientes pour que le secteur soit a DROITE (comme le cote avant
+        # d'une ligne Doom de v1 vers v2) ; le cote arriere donne le bord inverse
+        edges = [[] for _ in sectors]
+        for v1, v2, flags, _, _, front, back in lv["linedefs"]:
+            for side, other, a, b in ((front, back, v1, v2), (back, front, v2, v1)):
+                if side == 0xFFFF:
+                    continue
+                xo, yo, upper, lower, mid, sec = sides[side]
+                other_sec = sides[other][5] if other != 0xFFFF else -1
+                ax, ay = verts[a]
+                bx, by = verts[b]
+                edges[sec].append([ax, ay, bx - ax, by - ay, other_sec, tex_id(upper), tex_id(lower),
+                                   tex_id(mid), xo, yo, flags])
 
-    sec_rows, edge_rows = [], []
-    for s, (floor, ceil, fpic, cpic, light, _, _) in enumerate(sectors):
-        sec_rows.append([floor, ceil, tex_id(fpic, True), tex_id(cpic, True), light,
-                         len(edge_rows), len(edges[s])])
-        edge_rows.extend(edges[s])
+        sec_rows, edge_rows = [], []
+        for s, (floor, ceil, fpic, cpic, light, _, _) in enumerate(sectors):
+            sec_rows.append([floor, ceil, tex_id(fpic, True), tex_id(cpic, True), light,
+                             len(edge_rows), len(edges[s])])
+            edge_rows.extend(edges[s])
 
-    nodes = [[n[0], n[1], n[2], n[3], n[12], n[13]] for n in lv["nodes"]]
-    segs = lv["segs"]
-    ss_sector = []
-    for count, first in lv["ssectors"]:
-        _, _, _, line, direction, _ = segs[first]
-        ld = lv["linedefs"][line]
-        ss_sector.append(sides[ld[5] if direction == 0 else ld[6]][5])
+        nodes = [[n[0], n[1], n[2], n[3], n[12], n[13]] for n in lv["nodes"]]
+        segs = lv["segs"]
+        ss_sector = []
+        for count, first in lv["ssectors"]:
+            _, _, _, line, direction, _ = segs[first]
+            ld = lv["linedefs"][line]
+            ss_sector.append(sides[ld[5] if direction == 0 else ld[6]][5])
+        start = next(t for t in lv["things"] if t[3] == 1)
+        maps.append(dict(name=mapname, sec=sec_rows, edge=edge_rows, node=nodes, ss=ss_sector,
+                         sky=sky, start=start))
 
     # sprites : tous les lumps entre S_START et S_END, indices = ceux du moteur
     ntex = len(images)
@@ -124,10 +134,17 @@ def build(wad, mapname):
     spr_rows = [[x, y, img[0].shape[1], img[0].shape[0], left, top]
                 for (x, y), img, (left, top) in zip(pos[ntex:], images[ntex:], offsets_xy)]
 
-    ints, offsets = [], {}
-    for key, rows in (("SEC0", sec_rows), ("EDGE0", edge_rows), ("NODE0", nodes),
-                      ("SS0", [[s] for s in ss_sector]), ("TEX0", tex_rows),
-                      ("SPR0", spr_rows)):
+    ints = [0] * (MAP_STRIDE * len(maps))     # en-tete, rempli ci-dessous
+    for m, lvl in enumerate(maps):
+        head = []
+        for rows in (lvl["sec"], lvl["edge"], lvl["node"], [[s] for s in lvl["ss"]]):
+            head.append(len(ints))
+            for r in rows:
+                ints.extend(r)
+        head += [len(lvl["node"]) - 1, lvl["sky"]]      # ROOT_NODE, SKY_TEX
+        ints[m * MAP_STRIDE:(m + 1) * MAP_STRIDE] = head
+    offsets = {}
+    for key, rows in (("TEX0", tex_rows), ("SPR0", spr_rows)):
         offsets[key] = len(ints)
         for r in rows:
             ints.extend(r)
@@ -145,9 +162,7 @@ def build(wad, mapname):
     rgb = wad.palettes()[:, wad.colormaps()].reshape(14 * 32, 256, 3)
     colormap = np.dstack([rgb, np.full((14 * 32, 256), 255, np.uint8)])
 
-    start = next(t for t in lv["things"] if t[3] == 1)
-    info = dict(offsets, ROOT_NODE=len(nodes) - 1, SKY_TEX=sky, start=start,
-                counts=(len(sectors), len(edge_rows), len(nodes), ntex, len(spr_rows)))
+    info = dict(offsets, maps=maps, ntex=ntex, nspr=len(spr_rows))
     return level, atlas, colormap, info
 
 
@@ -194,7 +209,7 @@ void main() {
 VIEW_FSH = string.Template("""#version 330
 #extension GL_ARB_separate_shader_objects : require
 
-${header}// Dessine le niveau ${mapname} (Freedoom) tel que le moteur du serveur l'envoie (camera, hauteurs
+${header}// Dessine le niveau en cours (${mapnames}, Freedoom) tel que le moteur du serveur l'envoie (camera, hauteurs
 // et lumieres des secteurs, objets, arme, HUD), vu avec la rotation de la camera lue cote client.
 // Un rayon par pixel, de secteur en secteur, puis les sprites devant le premier obstacle.
 
@@ -210,10 +225,12 @@ ${sig}
 
 const vec2 OUT_SIZE = vec2(${out_w}.0, ${out_h}.0);
 const int DATA_W = ${data_w}, STATE_W = ${state_w};
-const int SEC0 = ${SEC0}, EDGE0 = ${EDGE0}, NODE0 = ${NODE0}, SS0 = ${SS0}, TEX0 = ${TEX0}, SPR0 = ${SPR0};
+const int TEX0 = ${TEX0}, SPR0 = ${SPR0}, N_MAPS = ${n_maps}, MAP_STRIDE = ${map_stride};
 const int SEC_STRIDE = ${sec_stride}, EDGE_STRIDE = ${edge_stride}, NODE_STRIDE = ${node_stride};
 const int TEX_STRIDE = ${tex_stride}, SPR_STRIDE = ${spr_stride};
-const int ROOT_NODE = ${ROOT_NODE}, SKY_TEX = ${SKY_TEX}, SKY = ${sky}, NO_TEX = ${no_tex};
+const int SKY = ${sky}, NO_TEX = ${no_tex};
+// tables du niveau en cours (${mapnames}), lues dans l'en-tete de doom_level au debut de main()
+int SEC0 = 0, EDGE0 = 0, NODE0 = 0, SS0 = 0, ROOT_NODE = 0, SKY_TEX = 0;
 const int V_X = ${V_X}, V_Y = ${V_Y}, V_Z = ${V_Z}, V_HEALTH = ${V_HEALTH}, V_ARMOR = ${V_ARMOR};
 const int V_AMMO = ${V_AMMO}, V_PAL = ${V_PAL}, V_PSP = ${V_PSP}, V_FLASH = ${V_FLASH};
 const int V_NSEC = ${V_NSEC}, V_NTH = ${V_NTH}, V_FLAGS = ${V_FLAGS}, V_FRAGS = ${V_FRAGS}, V_SEC = ${V_SEC};
@@ -373,6 +390,9 @@ void main() {
     }
     PAL = clamp(S(V_PAL), 0, 13);
     EXTRA = S(V_FLAGS) >> 8;
+    int head = clamp((S(V_FLAGS) >> 4) & 15, 0, N_MAPS - 1) * MAP_STRIDE;
+    SEC0 = I(head); EDGE0 = I(head + 1); NODE0 = I(head + 2); SS0 = I(head + 3);
+    ROOT_NODE = I(head + 4); SKY_TEX = I(head + 5);
 
     // rayon : vue -> monde Minecraft (transposee de ModelViewMat) -> Doom (x est, y nord, z haut)
     vec2 screen = vec2(textureSize(SrcSampler, 0));
@@ -589,8 +609,8 @@ def main():
     from gen_probe import MATRIX_CHECK, MATRIX_X0
 
     wad_path = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_WAD
-    mapname = (sys.argv[2] if len(sys.argv) > 2 else "E1M1").upper()
-    level, atlas, colormap, info = build(Wad(wad_path), mapname)
+    mapnames = [m.upper() for m in sys.argv[2:]] or DEFAULT_MAPS
+    level, atlas, colormap, info = build(Wad(wad_path), mapnames)
     sizes = {}
     for name, img in (("doom_level", level), ("doom_atlas", atlas), ("doom_colormap", colormap)):
         path = os.path.join(ASSETS, "textures", "effect", name + ".png")
@@ -602,23 +622,26 @@ def main():
     sha1 = hashlib.sha1(open(wad_path, "rb").read()).hexdigest()
     res = os.path.join(ROOT, "src", "main", "resources", "level.properties")
     with open(res, "w", encoding="utf-8") as f:
-        f.write("# GENERE par tools/doom/gen_level.py : WAD dont le pack est tire\nwad-sha1=%s\nmap=%s\n" % (sha1, mapname))
+        f.write("# GENERE par tools/doom/gen_level.py : WAD dont le pack est tire\nwad-sha1=%s\nmap=%s\n"
+                % (sha1, ",".join(mapnames)))
     print("  ", os.path.relpath(res, ROOT), sha1)
     sig, nib = java_ids("SIGNATURE"), java_ids("NIBBLES")
     header = HEADER.replace("gen_probe.py (essai /doomprobe)", "gen_level.py")
-    fmt = dict(STATE, header=header, mapname=mapname, sig=glsl_ivec3s("SIG", sig),
+    fmt = dict(STATE, header=header, mapnames=", ".join(mapnames), sig=glsl_ivec3s("SIG", sig),
                nib=glsl_ivec3s("NIB", nib), nsig=len(sig), mx0=MATRIX_X0, check=MATRIX_CHECK,
                out_w=OUT_W, out_h=OUT_H, data_w=DATA_W, state_w=STATE_W, sec_stride=SEC_STRIDE,
                edge_stride=EDGE_STRIDE, node_stride=NODE_STRIDE, tex_stride=TEX_STRIDE,
-               spr_stride=SPR_STRIDE, sky=SKY, no_tex=NO_TEX,
-               **{k: info[k] for k in ("SEC0", "EDGE0", "NODE0", "SS0", "TEX0", "SPR0", "ROOT_NODE", "SKY_TEX")})
+               spr_stride=SPR_STRIDE, sky=SKY, no_tex=NO_TEX, n_maps=len(mapnames),
+               map_stride=MAP_STRIDE, TEX0=info["TEX0"], SPR0=info["SPR0"])
     post = os.path.join(ASSETS, "shaders", "post")
     write(os.path.join(post, "doom_decode.fsh"), DECODE_FSH.substitute(fmt))
     write(os.path.join(post, "doom_view.fsh"), VIEW_FSH.substitute(fmt))
     write(os.path.join(ASSETS, "post_effect", "doom_view.json"), json.dumps(effect(sizes), indent=2) + "\n")
-    x, y, angle, _, _ = info["start"]
-    print("   %s : %d secteurs, %d bords, %d noeuds, %d textures, %d sprites ; depart (%d, %d) angle %d"
-          % ((mapname,) + info["counts"] + (x, y, angle)))
+    for lvl in info["maps"]:
+        x, y, angle, _, _ = lvl["start"]
+        print("   %s : %d secteurs, %d bords, %d noeuds ; depart (%d, %d) angle %d"
+              % (lvl["name"], len(lvl["sec"]), len(lvl["edge"]), len(lvl["node"]), x, y, angle))
+    print("   partages : %d textures, %d sprites" % (info["ntex"], info["nspr"]))
 
 
 if __name__ == "__main__":

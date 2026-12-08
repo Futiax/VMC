@@ -48,7 +48,8 @@ final class DoomProbe {
     // voisin (dx, dz), direction d'item frame tournee vers le joueur, yaw du paquet de spawn
     private static final int[][] RING = {{0, -1, 3, 0}, {0, 1, 2, 180}, {-1, 0, 5, 270}, {1, 0, 4, 90}};
 
-    record Beacon(int mapId, int[] entityIds) {}
+    // block = bloc des yeux autour duquel les cadres ont ete poses
+    record Beacon(int mapId, int[] entityIds, org.bukkit.block.Block block) {}
 
     private record Probe(Beacon beacon, BukkitTask task) {}
 
@@ -80,7 +81,12 @@ final class DoomProbe {
             PacketEvents.getAPI().getPlayerManager().sendPacket(player,
                     new WrapperPlayServerEntityMetadata(entityIds[i], data));
         }
-        return new Beacon(mapId, entityIds);
+        return new Beacon(mapId, entityIds, eye.getBlock());
+    }
+
+    // Les yeux du joueur sont-ils toujours dans le bloc ou la balise a ete posee ?
+    static boolean isAround(Player player, Beacon beacon) {
+        return player.getEyeLocation().getBlock().equals(beacon.block());
     }
 
     // Une image de la balise : compteur, regard du serveur, puis la trame du moteur (payload)

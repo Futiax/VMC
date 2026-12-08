@@ -41,6 +41,7 @@
 extern byte consistancy[MAXPLAYERS][BACKUPTICS];
 void P_SpawnPlayer(mapthing_t *mthing);
 
+#define N_MAPS 2            // niveaux de la campagne : len(DEFAULT_MAPS) de tools/doom/gen_level.py
 #define MAX_VALUES 4090
 #define MAX_THINGS 256
 #define NO_LUMP 0xFFFF
@@ -143,8 +144,13 @@ static void leave(int slot) {
 
 static void run_tic(void) {
     static ticcmd_t cmds[MAXPLAYERS];
-    // le pack ne contient que E1M1 : fin du niveau = on le recommence, joueurs gardes
-    if (gamestate == GS_INTERMISSION || gamestate == GS_FINALE) {
+    // Fin de niveau : on saute l'intermission (personne ne la voit) vers le niveau suivant de la
+    // campagne, en boucle, armes et munitions gardees comme dans Doom. Le pack ne contient que les
+    // N_MAPS premiers niveaux de l'episode : on ne sort jamais de la liste (pas de E1M3 apres E1M2).
+    if (gamestate == GS_INTERMISSION) {
+        wminfo.next = gamemap % N_MAPS;     // 0-based : E1M1 -> E1M2, ..., dernier -> E1M1
+        G_WorldDone();
+    } else if (gamestate == GS_FINALE) {
         G_InitNew(gameskill, 1, 1);
     }
     for (int i = 0; i < MAXPLAYERS; i++) {
@@ -265,8 +271,9 @@ static void write_state(int slot) {
     // 25..28 : compteurs, etat (mort, niveau en cours, deathmatch, lumiere du tir), frags
     put(numsectors);
     put(n);
+    // bits 4-7 : niveau en cours (0 = E1M1), pour que le shader choisisse ses tables
     put((p->playerstate == PST_DEAD ? 1 : 0) | (gamestate == GS_LEVEL ? 2 : 0) | (deathmatch ? 4 : 0)
-        | (p->extralight << 8));
+        | (((gamemap - 1) & 15) << 4) | (p->extralight << 8));
     put(frags(slot));
 
     // 29.. : secteurs (sol, plafond, lumiere), puis objets (x, y, z, lump, drapeaux)
@@ -344,6 +351,13 @@ int main(int argc, char **argv) {
             leave(slot);
             continue;
         }
+#ifdef DMC_TEST
+        // build de test seulement (jamais dans le jar) : X = sortie du niveau, pour verifier l'enchainement
+        if (line[0] == 'X') {
+            G_ExitLevel();
+            continue;
+        }
+#endif
         if (line[0] != 'T') continue;
         char *at = line + 1;
         for (int i = 0; i < MAXPLAYERS; i++) {

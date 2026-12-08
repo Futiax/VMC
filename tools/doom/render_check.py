@@ -5,6 +5,7 @@ est mise dans la balise comme le ferait DoomProbe.encode, avec les 9 pixels de M
 text.fsh ecrit pour ce regard.
 
     python3 tools/doom/render_check.py YAW PITCH sortie.png [TICKS] [BOUTONS] [ARME]
+    DOOM_MAP=2 python3 tools/doom/render_check.py ...     (demarre sur E1M2 au lieu de E1M1)
 
 YAW / PITCH : convention Minecraft (yaw 0 = sud, 90 = ouest, pitch positif = vers le bas) ; le
 joueur Doom regarde dans la meme direction (yaw 270 = est = angle Doom 0). BOUTONS : masque de
@@ -46,7 +47,7 @@ def doom_angle(yaw):
 def engine_frame(ticks, buttons, weapon, yaw, wad, extra=(), script=None, slot=0):
     """Trame de la place slot apres ticks ticks ; script : {tick: [lignes J/L]}, les autres places immobiles."""
     with tempfile.TemporaryDirectory() as tmp:
-        p = subprocess.Popen([ENGINE, "-iwad", wad, "-warp", "1", "1", "-skill", "3", *extra], cwd=tmp,
+        p = subprocess.Popen([ENGINE, "-iwad", wad, "-warp", "1", os.environ.get("DOOM_MAP", "1"), "-skill", "3", *extra], cwd=tmp,
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         for t in range(ticks):
             for line in (script or {}).get(t, []):

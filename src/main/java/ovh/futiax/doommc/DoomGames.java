@@ -45,7 +45,7 @@ final class DoomGames {
 
     private static final class Seat {
         final Player player;
-        final DoomProbe.Beacon beacon;
+        DoomProbe.Beacon beacon;
         final Controls controls = new Controls();
 
         Seat(Player player, DoomProbe.Beacon beacon) {
@@ -236,6 +236,12 @@ final class DoomGames {
         for (int i = 0; i < EngineProcess.SLOTS; i++) {
             Seat s = game.seats[i];
             if (s != null) {
+                // Pousse par un autre joueur, tombe, teleporte : les cadres restent ou ils etaient et
+                // sortent du champ (ecran rouge). On repose la balise autour des yeux.
+                if (!DoomProbe.isAround(s.player, s.beacon)) {
+                    DoomProbe.detach(s.player, s.beacon);
+                    s.beacon = DoomProbe.attach(s.player);
+                }
                 int[] payload = game.engine.latest(i);
                 silent &= payload.length == 0;
                 DoomProbe.send(s.player, s.beacon, game.counter, payload);
@@ -264,6 +270,8 @@ final class DoomGames {
         if (on) {
             player.setFlying(false);
         }
+        // a plusieurs, les joueurs se tiennent cote a cote : sans ca ils se poussent
+        player.setCollidable(!on);
     }
 
     // Deplacements ZQSD, sprint = courir, saut = tirer (tenu), sneak = utiliser ; clics en plus.

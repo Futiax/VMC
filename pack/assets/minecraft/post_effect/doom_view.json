@@ -40,14 +40,14 @@
           "sampler_name": "Level",
           "location": "minecraft:doom_level",
           "width": 1024,
-          "height": 32,
+          "height": 78,
           "bilinear": false
         },
         {
           "sampler_name": "Atlas",
           "location": "minecraft:doom_atlas",
           "width": 4096,
-          "height": 1535,
+          "height": 1844,
           "bilinear": false
         },
         {
