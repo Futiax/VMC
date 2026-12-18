@@ -1,5 +1,6 @@
 package ovh.futiax.minecraftvideo;
 
+
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.IllegalPluginAccessException;
@@ -78,7 +79,7 @@ public final class PlaylistManager {
         for (int i = 0; i < queue.size(); i++) {
             QueueItem item = queue.get(i);
             lines.add((i + 1) + ". " + shorten(item.source())
-                    + " (queued by " + item.initiatorName() + ")");
+                    + Lang.t(" (ajoutée par ", " (added by ") + item.initiatorName() + ")");
         }
         return lines;
     }
@@ -95,7 +96,7 @@ public final class PlaylistManager {
             return; // isEmpty est un pre-check racy, advance() reverifie sur le main
         }
         try {
-            plugin.getServer().getScheduler().runTask(plugin.host(), this::advance);
+            plugin.getServer().getScheduler().runTask(plugin, this::advance);
         } catch (IllegalStateException | IllegalPluginAccessException e) {
             // plugin en train de se desactiver entre le check et le schedule, rien a lancer
         }
@@ -114,7 +115,7 @@ public final class PlaylistManager {
         String mcmmPath = plugin.resolveMcmmPath();
         String palettePath = plugin.resolvePalettePath();
         if (mcmmPath == null || palettePath == null) {
-            plugin.getLogger().warning("Skipping queued video (mcmm or palette missing): "
+            plugin.getLogger().warning(Lang.t("Vidéo de la file ignorée (mcmm ou palette introuvable) : ", "Queued video skipped (mcmm or palette not found): ")
                     + item.source());
             plugin.getMediaCache().release(item.source()); // pas joue -> on lache la ref
             advance(); // au suivant
@@ -133,9 +134,9 @@ public final class PlaylistManager {
         session.start(plugin.getServer().getOnlinePlayers());
         Player initiator = plugin.getServer().getPlayer(item.initiatorId());
         if (initiator != null) {
-            initiator.sendMessage("[MinecraftVideo] Now playing from the queue: "
+            initiator.sendMessage(Lang.t("[MinecraftVideo] Lecture depuis la file : ", "[MinecraftVideo] Playing from the queue: ")
                     + shorten(item.source())
-                    + (queue.isEmpty() ? "" : " (" + queue.size() + " more queued)"));
+                    + (queue.isEmpty() ? "" : " (" + queue.size() + Lang.t(" encore en file)", " still queued)")));
         }
     }
 }

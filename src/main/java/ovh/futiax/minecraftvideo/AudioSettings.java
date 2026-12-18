@@ -18,17 +18,30 @@ package ovh.futiax.minecraftvideo;
 //   audioStartDelayMillis duree du gel de la premiere image (audio-start-delay-ms)
 //   rearDistance          blocs derriere le plan de l'ecran (vers le public) ou se posent
 //                         les enceintes arriere du surround (surround-rear-distance)
+//   backend               moteur du son : pcm (sans mod, defaut) ou svc (audio-backend)
+//   pcmVoices             sinusoides par tick du moteur pcm, 1..48 (pcm-voices)
+//   pcmAvSyncMillis       l'avsync du moteur pcm (pcm-av-sync-delay-ms) : sa latence a lui est
+//                         celle du vocodeur (~64 ms), pas le jitter buffer de SVC
+//   pcmGain               volume du moteur pcm (pcm-gain)
+// mode, distance et rearDistance ne servent qu'a svc (pcm = mono, au centre de l'ecran).
 public record AudioSettings(boolean enabled, String ffmpegPath, int distance,
                             AudioMode mode, int avSyncDelayMillis,
-                            int audioStartDelayMillis, double rearDistance) {
+                            int audioStartDelayMillis, double rearDistance,
+                            AudioBackend backend, int pcmVoices, int pcmAvSyncMillis,
+                            double pcmGain) {
 
     // Une photo n'a pas de bande-son : memes reglages, interrupteur coupe.
     public AudioSettings muted() {
         return new AudioSettings(false, ffmpegPath, distance, mode, avSyncDelayMillis,
-                audioStartDelayMillis, rearDistance);
+                audioStartDelayMillis, rearDistance, backend, pcmVoices, pcmAvSyncMillis, pcmGain);
     }
 
     public long audioSkipMillis() {                 // contenu saute a chaque debut de segment, en ms
-        return Math.max(0, avSyncDelayMillis);
+        return Math.max(0, backend == AudioBackend.PCM ? pcmAvSyncMillis : avSyncDelayMillis);
+    }
+
+    // pour /video status : "pcm" ou "svc mono|stereo|surround"
+    public String describe() {
+        return backend == AudioBackend.PCM ? "pcm" : "svc " + mode.configName();
     }
 }

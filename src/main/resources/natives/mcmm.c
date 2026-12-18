@@ -129,6 +129,10 @@ static int g_data = 0;
 
 // --stats : voir le protocole de streaming.
 static int g_stats = 0;
+// --hwaccel <none|vaapi|...> : decodage video par le GPU dans ffmpeg (-hwaccel). Les frames redescendent
+// en memoire systeme avant les filtres : scale/pad/format inchanges, donc meme image. ffmpeg repasse
+// tout seul en decodage logiciel si le GPU ne sait pas decoder le codec (ex. AV1 sur Jasper Lake).
+static char g_hwaccel[160] = "";
 
 // Plus grand cote de source accepte en --strict : la frame entiere transite par le
 // pipe et par la memoire avant reduction (8192^2 = 192 Mo en rgb24).
@@ -717,8 +721,8 @@ static int build_decode_cmd(char *cmd, size_t cap, const char *video_path,
     if (!stderr_redirect) {
         // Chemin .dat : aucun besoin de PTS, commande inchangee.
         n = snprintf(cmd, cap,
-                 "ffmpeg -v error %s-i %s -r %d %s%s%s %s",
-                 seek_part, quoted, fps,
+                 "ffmpeg -v error %s%s-i %s -r %d %s%s%s %s",
+                 g_hwaccel, seek_part, quoted, fps,
                  g_strict ? "" : "-vf \"", scale_pad, g_strict ? "" : "\"",
                  out_fmt);
         return (n < 0 || (size_t)n >= cap) ? -1 : 0;
@@ -737,9 +741,9 @@ static int build_decode_cmd(char *cmd, size_t cap, const char *video_path,
     // Les lignes qui ne sont pas des PTS sont reemises sur notre stderr par
     // read_pts_us(), le plugin ne perd donc aucun diagnostic ffmpeg.
     n = snprintf(cmd, cap,
-             "ffmpeg -hide_banner -v info -copyts %s-i %s -vf \"fps=%d,%s%sshowinfo%s\""
+             "ffmpeg -hide_banner -v info -copyts %s%s-i %s -vf \"fps=%d,%s%sshowinfo%s\""
              " %s %s",
-             seek_part, quoted, fps, scale_pad, g_strict ? "" : ",",
+             g_hwaccel, seek_part, quoted, fps, scale_pad, g_strict ? "" : ",",
              g_data ? "=checksum=0" : "",               // ffmpeg >= 5.1
              out_fmt, stderr_redirect);
     return (n < 0 || (size_t)n >= cap) ? -1 : 0;
@@ -1089,10 +1093,39 @@ static uint8_t vd_wall[VD_MAX_WALL_H][VD_MAX_WALL_W];   // ids du mur, ligne 0 =
 static uint8_t vd_nbits[2048];                   // longueur en bits de 0..2047
 static double vd_t[5];                           // --stats : dct, encode, search, assemble, symbols (s)
 static int vd_last_q, vd_last_bits;              // --stats
+// --qmin / vmc qmin : plancher du pas de quantification du rendu data. 0 = comportement historique
+// (le q le plus fin qui tient). Un plancher > 0 grossit l'image au-dela du necessaire : moins de
+// bits, donc plus de tuiles identiques a la frame precedente, donc moins de paquets a envoyer.
+static int vd_qmin = 0;
 static const vd_layout *vd_L;                    // le mur choisi par data_init()
 static float vd_z[VD_MAX_MB][6][64];             // coefficients AAN, u * 8 + v : Y0..Y3, Cb, Cr
 static int16_t vd_q[VD_MAX_MB][6][64];           // quantifies au q de la frame
 static int vd_len[VD_MAX_MB];                    // bits du flux de chaque macrobloc
+
+// --- Macroblocs inchanges (--skip) -------------------------------------------------------------
+// Un macrobloc de longueur 0 dans l'en-tete n'a pas de flux : le decodeur (pack VMC, passe merge)
+// garde a sa place ce qu'il affichait deja (cible persistante "prev"). Aucun changement de
+// format : un macrobloc code fait toujours au moins 6 DC + 6 EOB, donc 0 etait impossible.
+// Decision dans le domaine DCT (Parseval : l'erreur en pixels = l'erreur sur les coefficients
+// orthonormes), sans IDCT :
+//   E_code = erreur si on le code au q de la frame, E_skip = erreur de ce que le client affiche
+//   deja (les coefficients dequantifies de son dernier codage, vd_prev). Saute si
+//   E_skip <= (1 + vd_skip / 100) E_code + VD_SKIP_FLOOR.
+// Robustesse a UNE frame ratee par le client (deux bundles dans le meme rendu) : un macrobloc
+// qui vient d'etre code l'est aussi a la frame suivante (vd_run), donc le client l'a vu au moins
+// une fois avant qu'il soit saute. Et un rafraichissement glissant code de force une ligne de
+// macroblocs sur vd_refresh frames, pour soigner un client qui a tout rate (arrivee, mur perdu
+// de vue) en au plus vd_refresh frames.
+static int vd_skip = -1;                         // -1 = off ; sinon tolerance en % au-dela de E_code
+static int vd_refresh = 40;                      // frames pour un tour complet du rafraichissement
+#define VD_SKIP_FLOOR 384.0f                     // erreur toleree en plus : 1 niveau^2 par pixel
+static float vd_prev[VD_MAX_MB][6][64];          // ce que le client affiche, coefficients orthonormes
+static uint8_t vd_run[VD_MAX_MB];                // frames consecutives ou il a ete code (0 = saute)
+static int vd_have_prev = 0;                     // 0 = tout coder (debut, seek, nouveau viewer)
+static int vd_force_key = 0;                     // > 0 : frames a coder en entier (cf vd_have_prev)
+static long vd_frame_no = 0;
+static int vd_last_skipped;                      // --stats / VMC_SKIP_LOG
+static double vd_last_err_intra, vd_last_err_shown;   // erreur totale (niveaux^2)
 // Un macrobloc avant truncate() : 6 x (DC + 63 AC d'au plus 26 bits) < 10 000 bits.
 #define VD_ENC_MAX  1256
 static uint8_t vd_enc[VD_MAX_MB][VD_ENC_MAX];    // le flux de chaque macrobloc
@@ -1144,6 +1177,7 @@ static void data_init(const vd_layout *L) {
         vd_qm[1][i] = (float)(1.0 / (VD_QC[v * 8 + u] * 8.0 * aan[u] * aan[v]));
         vd_zz[i] = (uint8_t)(VD_ZZ_U[i] * 8 + VD_ZZ_V[i]);
     }
+    vd_have_prev = 0;                            // nouveau mur : le client n'a rien
     memset(vd_wall, VD_LIGHT_ID, sizeof(vd_wall));
     for (int f = 0; f < VD_N_FINDERS; f++) vd_pattern(L->finders[f][0], L->finders[f][1], 7);
     for (int a = 0; a < VD_N_ALIGNS; a++) vd_pattern(L->aligns[a][0], L->aligns[a][1], 5);
@@ -1355,14 +1389,15 @@ static int data_fits(int qv, int n, int room) {
     return total <= room;
 }
 
-// Le q le plus fin qui tient, sachant que q = 0 ne tient pas (a 255 tout tient : il ne reste que
+// Le q le plus fin qui tient dans [qlo, 255], sachant que qlo - 1 ne tient pas (a 255 tout tient : il ne reste que
 // les DC). Galop a partir de prev, le q de la frame precedente, puis dichotomie : q bouge peu d'une
 // frame a l'autre, ~3 essais au lieu de 8. Le meme parcours que search_q() de gen_dct.py : si le
 // nombre de bits n'est pas monotone en q, deux recherches differentes peuvent s'arreter sur des q
 // differents.
-static int data_search_q(int prev, int n, int room) {
-    int lo = 1, hi = 255;
-    int q = prev < 1 ? 1 : prev > 254 ? 254 : prev;
+static int data_search_q(int prev, int n, int room, int qlo) {
+    int lo = qlo, hi = 255;
+    if (lo >= hi) return hi;
+    int q = prev < lo ? lo : prev > 254 ? 254 : prev;
     if (data_fits(q, n, room)) {
         hi = q;
         for (int step = 1; lo < hi; step *= 2) {
@@ -1388,6 +1423,62 @@ static int data_search_q(int prev, int n, int room) {
     return lo;
 }
 
+// Choisit les macroblocs a sauter (vd_len[k] = 0) une fois vd_q / vd_len calcules au pas qv.
+static void data_skip_decide(int qv, int n) {
+    float step[2][64];
+    double sc = pow(2.0, (qv - VD_Q_OFF) / (double)VD_Q_DIV);
+    for (int i = 0; i < 64; i++) {
+        int u = i / 8, v = i % 8;
+        step[0][i] = (float)(VD_QY[v * 8 + u] * sc);
+        step[1][i] = (float)(VD_QC[v * 8 + u] * sc);
+    }
+    float m[2][64];
+    vd_q_table(qv, m);
+    int key = !vd_have_prev || vd_force_key > 0;
+    int R = vd_refresh > 0 ? vd_refresh : 1;
+    float tol = 1.0f + vd_skip / 100.0f;
+    int skipped = 0;
+    double err_intra = 0, err_shown = 0;
+    #pragma omp parallel for schedule(static) reduction(+:skipped,err_intra,err_shown) num_threads(NUM_THREADS)
+    for (int k = 0; k < n; k++) {
+        float ec = 0, es = 0, deq[6][64];
+        for (int c = 0; c < 6; c++) {
+            const float *z = vd_z[k][c], *mc = m[c < 4 ? 0 : 1], *st = step[c < 4 ? 0 : 1];
+            float qn[64];
+            for (int j = 0; j < 64; j++) qn[vd_zz[j]] = vd_q[k][c][j];
+            for (int i = 0; i < 64; i++) {
+                float t = z[i] * mc[i];                  // coefficient en pas de quantification
+                float e = (t - qn[i]) * st[i];
+                ec += e * e;
+                deq[c][i] = qn[i] * st[i];
+                float d = t * st[i] - vd_prev[k][c][i];
+                es += d * d;
+            }
+        }
+        int row = k / vd_L->sx;
+        int forced = key || ((row + vd_frame_no) % R) == 0 || vd_run[k] == 1;
+        if (!forced && es <= tol * ec + VD_SKIP_FLOOR) {
+            vd_len[k] = 0;
+            vd_run[k] = 0;
+            skipped++;
+            err_shown += es;
+        } else {
+            memcpy(vd_prev[k], deq, sizeof(deq));
+            vd_run[k] = vd_run[k] < 255 ? vd_run[k] + 1 : 255;
+            err_shown += ec;
+        }
+        err_intra += ec;
+    }
+    if (key) {
+        vd_have_prev = 1;
+        if (vd_force_key > 0) vd_force_key--;
+    }
+    vd_frame_no++;
+    vd_last_skipped = skipped;
+    vd_last_err_intra = err_intra;
+    vd_last_err_shown = err_shown;
+}
+
 // Canva yuvj420p (vd_L->canvas_w x canvas_h) -> out, le mur decoupe en tuiles
 // comme frame_to_ids : encode(), wall_ids() et wall_tiles() de gen_dct.py.
 // data_init() d'abord.
@@ -1404,11 +1495,12 @@ static void data_frame_to_ids(const uint8_t *yuv, uint8_t *out) {
     // Le q le plus fin qui tient. q = 0 d'abord : la plupart des videos y tiennent,
     // et le codage de cet essai sert directement. Sinon on part du q de la frame
     // precedente (data_search_q).
-    int lo = 0;
-    int fits_q0 = vd_encode_all(0, n) <= capacity - head;
+    // Avec un plancher (--qmin), le premier essai est q = vd_qmin au lieu de 0.
+    int lo = vd_qmin;
+    int fits_q0 = vd_encode_all(lo, n) <= capacity - head;
     t1 = omp_get_wtime(); vd_t[1] = t1 - t0; t0 = t1;
     if (!fits_q0) {
-        lo = data_search_q(vd_last_q, n, capacity - head);
+        lo = data_search_q(vd_last_q, n, capacity - head, vd_qmin + 1);
         vd_encode_all(lo, n);
     }
     #pragma omp parallel for schedule(dynamic, 64) num_threads(NUM_THREADS)
@@ -1419,6 +1511,7 @@ static void data_frame_to_ids(const uint8_t *yuv, uint8_t *out) {
         }
     }
 
+    if (vd_skip >= 0) data_skip_decide(lo, n);
     t1 = omp_get_wtime(); vd_t[2] = t1 - t0; t0 = t1;
 
     // En-tete : q, debut de chaque ligne de macroblocs (depuis le debut des
@@ -1445,6 +1538,13 @@ static void data_frame_to_ids(const uint8_t *yuv, uint8_t *out) {
     memset(w.p + 4, 0, 8);                       // le dernier mot lit au-dela
     vd_last_q = lo;
     vd_last_bits = (int)(w.p - vd_stream) * 8 + w.n;
+    if (vd_skip >= 0 && getenv("VMC_SKIP_LOG")) {   // banc hors jeu : une ligne par frame
+        double px = (double)vd_L->canvas_w * vd_L->canvas_h * 1.5, pk = 255.0 * 255.0 * px;
+        fprintf(stderr, "SKIPLOG frame=%ld q=%d skipped=%d/%d bits=%d fill=%.3f psnr_intra=%.2f psnr_shown=%.2f\n",
+                vd_frame_no - 1, lo, vd_last_skipped, n, vd_last_bits, (double)vd_last_bits / capacity,
+                vd_last_err_intra > 0 ? 10 * log10(pk / vd_last_err_intra) : 99.0,
+                vd_last_err_shown > 0 ? 10 * log10(pk / vd_last_err_shown) : 99.0);
+    }
     t1 = omp_get_wtime(); vd_t[3] = t1 - t0; t0 = t1;
 
     // Mot w = bits [31w, 31w + 31), poids fort d'abord -> symboles 4w..4w+3 en
@@ -1803,6 +1903,36 @@ int main(int argc, char *argv[]) {
             g_data = 1;
         } else if (strcmp(argv[i], "--stats") == 0) {
             g_stats = 1;
+        } else if (strcmp(argv[i], "--hwaccel") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "Erreur: --hwaccel requiert none, vaapi ou un nom de -hwaccel ffmpeg\n");
+                return 1;
+            }
+            const char *hw = argv[++i];
+            for (const char *c = hw; *c; c++) {
+                if (!((*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '_')) {
+                    fprintf(stderr, "Erreur: --hwaccel invalide: %s\n", hw);
+                    return 1;
+                }
+            }
+            if (strcmp(hw, "none") == 0 || !*hw) g_hwaccel[0] = '\0';
+            else if (strcmp(hw, "vaapi") == 0)
+                snprintf(g_hwaccel, sizeof(g_hwaccel), "-hwaccel vaapi -hwaccel_device /dev/dri/renderD128 ");
+            else snprintf(g_hwaccel, sizeof(g_hwaccel), "-hwaccel %.40s ", hw);
+        } else if (strcmp(argv[i], "--skip") == 0 && i + 1 < argc) {
+            vd_skip = atoi(argv[++i]);                 // < 0 = off
+            if (vd_skip > 10000) vd_skip = 10000;
+        } else if (strcmp(argv[i], "--refresh") == 0 && i + 1 < argc) {
+            vd_refresh = atoi(argv[++i]);
+            if (vd_refresh < 1) vd_refresh = 1;
+        } else if (strcmp(argv[i], "--qmin") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "Erreur: --qmin requiert un entier 0-255\n");
+                return 1;
+            }
+            vd_qmin = atoi(argv[++i]);
+            if (vd_qmin < 0) vd_qmin = 0;
+            if (vd_qmin > 255) vd_qmin = 255;
         } else if (strcmp(argv[i], "--seek") == 0) {
             if (i + 1 >= argc) {
                 fprintf(stderr, "Erreur: --seek requiert un temps en secondes\n");

@@ -1,5 +1,6 @@
 package ovh.futiax.minecraftvideo;
 
+
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
@@ -150,7 +151,7 @@ public final class YtDlpResolver {
         try {
             if (!process.waitFor(30, TimeUnit.SECONDS)) {
                 process.destroyForcibly();
-                throw new IOException("yt-dlp n'a pas repondu en 30 s");
+                throw new IOException(Lang.t("yt-dlp n'a pas repondu en 30 s", "yt-dlp did not answer within 30 s"));
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -158,7 +159,7 @@ public final class YtDlpResolver {
             throw new IOException("resolution interrompue");
         }
         if (process.exitValue() != 0 || url == null || url.isBlank()) {
-            throw new IOException("yt-dlp n'a pas pu resoudre ce direct: " + snapshot(tail));
+            throw new IOException(Lang.t("yt-dlp n'a pas pu resoudre ce direct: ", "yt-dlp could not resolve this live stream: ") + snapshot(tail));
         }
         return url;
     }
@@ -170,23 +171,23 @@ public final class YtDlpResolver {
             while (!process.waitFor(200, TimeUnit.MILLISECONDS)) {
                 if (abort.getAsBoolean() || Thread.currentThread().isInterrupted()) {
                     process.destroyForcibly();
-                    throw new IOException("download aborted");
+                    throw new IOException(Lang.t("téléchargement annulé", "download cancelled"));
                 }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             process.destroyForcibly();
-            throw new IOException("download interrupted");
+            throw new IOException(Lang.t("téléchargement interrompu", "download interrupted"));
         }
         if (process.exitValue() != 0) {
-            throw new IOException("yt-dlp failed (exit " + process.exitValue() + "): "
+            throw new IOException(Lang.t("yt-dlp a échoué (code ", "yt-dlp failed (code ") + process.exitValue() + "): "
                     + snapshot(tail));
         }
         Path produced = locate(target);
         if (produced == null) {
             // Typiquement un album imgur d'IMAGES : l'extracteur ne garde que les videos, rend
             // une playlist vide et sort en 0. MediaCache rattrape ce cas via les balises og:.
-            throw new NoMediaException("yt-dlp reported success but wrote no file: "
+            throw new NoMediaException(Lang.t("yt-dlp annonce un succès mais n'a écrit aucun fichier : ", "yt-dlp reports success but wrote no file: ")
                     + snapshot(tail));
         }
         return produced;

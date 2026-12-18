@@ -1,5 +1,6 @@
 package ovh.futiax.minecraftvideo;
 
+
 import org.bukkit.NamespacedKey;
 import org.bukkit.command.CommandSender;
 import org.bukkit.plugin.IllegalPluginAccessException;
@@ -51,11 +52,11 @@ public final class PostEffects {
         // ne se verrait jamais : on le refuse ici, une fois, au chargement.
         boolean valid = !effect.isEmpty() && NamespacedKey.fromString(effect) != null;
         if (!effect.isEmpty() && !valid) {
-            plugin.getLogger().warning("post-effect '" + effect + "' is not a valid namespaced id"
-                    + " (expected something like minecraft:custom_palette); post-effect ignored.");
+            plugin.getLogger().warning("post-effect '" + effect + Lang.t("' n'est pas un identifiant valide", "' is not a valid identifier")
+                    + Lang.t(" (attendu : par exemple minecraft:custom_palette) ; post-effect ignoré.", " (expected e.g. minecraft:custom_palette); post-effect ignored."));
         } else if (valid && !present) {
-            plugin.getLogger().warning("post-effect '" + effect + "' is configured but this server has no"
-                    + " /posteffect command (Minecraft 26.3+ required); post effects disabled.");
+            plugin.getLogger().warning("post-effect '" + effect + Lang.t("' est configuré mais ce serveur n'a pas la", "' is configured but this server lacks the")
+                    + Lang.t(" commande /posteffect (Minecraft 26.3+ requis) ; post-effects désactivés.", " /posteffect command (Minecraft 26.3+ required); post-effects disabled."));
         }
         this.configured = valid && present ? effect : "";
         Set<String> known = new LinkedHashSet<>();
@@ -76,9 +77,9 @@ public final class PostEffects {
             return configured;
         }
         if (!present && dataWarned.compareAndSet(false, true)) {
-            plugin.getLogger().warning("render-mode data: this server has no /posteffect command"
-                    + " (Minecraft 26.3+); players must apply the " + wall.effect()
-                    + " post effect themselves, or they will only see noise.");
+            plugin.getLogger().warning(Lang.t("render-mode data : ce serveur n'a pas la commande /posteffect", "render-mode data: this server lacks the /posteffect command")
+                    + Lang.t(" (Minecraft 26.3+) ; les joueurs doivent appliquer eux-mêmes le post-effect ", " (Minecraft 26.3+); players must apply the post-effect themselves ") + wall.effect()
+                    + Lang.t(", sinon ils ne verront que du bruit.", ", otherwise they will only see noise."));
         }
         return present ? wall.effect() : "";
     }
@@ -160,7 +161,7 @@ public final class PostEffects {
             return;
         }
         try {
-            plugin.getServer().getScheduler().runTask(plugin.host(), task);
+            plugin.getServer().getScheduler().runTask(plugin, task);
         } catch (IllegalStateException | IllegalPluginAccessException e) {
             // plugin en cours de desactivation : clearAll() sur le main thread prend le relais
         }

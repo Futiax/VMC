@@ -89,6 +89,7 @@ public final class VirtualScreen {
     private final Set<Player> viewers = ConcurrentHashMap.newKeySet();
     private final PostEffects postEffects;          // suit exactement l'ensemble des viewers
     private final String postEffect;                // id pousse aux viewers, "" = aucun
+    private volatile boolean patches = true;        // config map-patches (setPatches)
     private volatile byte[][] lastFrame;
 
     // Viewers a qui on a saute une frame (leur channel netty etait plein) -> quelles tuiles leur
@@ -126,6 +127,7 @@ public final class VirtualScreen {
             mapIds[i] = MAP_ID_COUNTER.getAndIncrement();
             entityUuids[i] = UUID.randomUUID();
         }
+        FrameSnapshot.setScreen(mapIds, width, height);   // /vmc snapshot
 
         // direction que le joueur regarde (a l'horizontale), et direction des frames :
         // retournees vers lui
@@ -218,6 +220,15 @@ public final class VirtualScreen {
         // moment et que les late joiners aient l'affichage ; remonte pour degager la barre.
         this.subtitleOverlay = new SubtitleOverlay(sub[0], bottomEdgeY, sub[2],
                 audienceUnitX, audienceUnitZ, withControlBar, subtitleSettings);
+        double[][] centers = new double[tiles][];
+        for (int i = 0; i < tiles; i++) {
+            centers[i] = new double[] { positions[i].getX(), positions[i].getY(), positions[i].getZ() };
+        }
+        ScreenCamera.setScreen(anchor.getWorld(), centers, frameYaw, distance);   // /video watch
+    }
+
+    public void setPatches(boolean on) {
+        this.patches = on;
     }
 
     // spawn l'ecran pour ces joueurs et les enregistre comme viewers
@@ -279,6 +290,18 @@ public final class VirtualScreen {
             changedTiles += changed[i] ? 1 : 0;
         }
         lastChangedTiles = changedTiles;
+        // rectangle change de chaque tuile (x, y, w, h) par rapport a la frame precedente : ce que
+        // recoit un viewer qui a eu cette frame precedente (config map-patches)
+        int[][] rects = patches && previous != null ? new int[count][] : null;
+        if (rects != null) {
+            for (int i = 0; i < count; i++) {
+                if (changed[i] && i < previous.length) rects[i] = changedRect(tiles[i], previous[i]);
+            }
+        }
+        for (int i = 0; i < count; i++) {
+            FrameSnapshot.tile(mapIds[i], tiles[i]);       // par reference, /vmc snapshot
+        }
+        FrameSnapshot.frameDone();
         lastViewers = viewers.size();
         lastSkippedViewers = 0;
         lastDiffNanos = System.nanoTime() - start;
@@ -297,7 +320,7 @@ public final class VirtualScreen {
             if (debt != null) {
                 or(debt, changed, count);   // sa dette + ce qui change maintenant
             }
-            sendBundle(viewer, tiles, debt != null ? debt : changed, count);
+            sendBundle(viewer, tiles, debt != null ? debt : changed, count, debt != null ? null : rects);
         }
     }
 
@@ -325,7 +348,31 @@ public final class VirtualScreen {
     // connexion souffre.
     //   changed = quelles tuiles envoyer, ou null pour tout envoyer
     // Le bundling des paquets de map est une idee reprise du plugin de lihuajian et son equipe.
+    // Plus petit rectangle {x, y, w, h} qui contient tous les pixels differents de a et b (tuiles
+    // 128x128 qui different). Le paquet map vanilla porte un rectangle : en rendu data le flux ne
+    // remplit pas tout le mur, et une tuile dont seules quelques lignes bougent n'envoie plus 16 Ko.
+    static int[] changedRect(byte[] a, byte[] b) {
+        int x0 = 128, x1 = -1, y0 = 128, y1 = -1;
+        for (int y = 0; y < 128; y++) {
+            int o = y * 128;
+            if (Arrays.equals(a, o, o + 128, b, o, o + 128)) continue;
+            if (y < y0) y0 = y;
+            y1 = y;
+            int l = 0, r = 127;
+            while (a[o + l] == b[o + l]) l++;
+            while (a[o + r] == b[o + r]) r--;
+            x0 = Math.min(x0, l);
+            x1 = Math.max(x1, r);
+        }
+        return y1 < 0 ? new int[] {0, 0, 128, 128} : new int[] {x0, y0, x1 - x0 + 1, y1 - y0 + 1};
+    }
+
     private void sendBundle(Player viewer, byte[][] tiles, boolean[] changed, int count) {
+        sendBundle(viewer, tiles, changed, count, null);
+    }
+
+    // rects != null : patchs (rects[i] pour chaque tuile changee), sinon tuiles entieres
+    private void sendBundle(Player viewer, byte[][] tiles, boolean[] changed, int count, int[][] rects) {
         PlayerManager players = PacketEvents.getAPI().getPlayerManager();
         boolean opened = false;
         for (int i = 0; i < count; i++) {
@@ -336,7 +383,8 @@ public final class VirtualScreen {
                 players.writePacket(viewer, new WrapperPlayServerBundle());
                 opened = true;
             }
-            players.writePacket(viewer, mapPacket(i, tiles[i]));
+            int[] r = rects != null ? rects[i] : null;
+            players.writePacket(viewer, r == null ? mapPacket(i, tiles[i]) : patchPacket(i, tiles[i], r));
         }
         if (opened) {
             // delimiteur de fermeture, flushe : un seul syscall pour toute la frame
@@ -419,6 +467,7 @@ public final class VirtualScreen {
     // envoie les paquets entity-remove a tous les viewers et les oublie
     public void destroy() {
         int[] ids = allEntityIds();
+        ScreenCamera.clearScreen();
         for (Player viewer : viewers) {
             postEffects.clear(viewer);
             if (viewer.isOnline()) {
@@ -488,6 +537,15 @@ public final class VirtualScreen {
     }
 
     // construit le paquet map-data complet 128x128 d'une tuile
+    private WrapperPlayServerMapData patchPacket(int index, byte[] tile, int[] r) {
+        byte[] data = new byte[r[2] * r[3]];
+        for (int y = 0; y < r[3]; y++) {
+            System.arraycopy(tile, (r[1] + y) * 128 + r[0], data, y * r[2], r[2]);
+        }
+        return new WrapperPlayServerMapData(mapIds[index], (byte) 0, false, true, Collections.emptyList(),
+                r[2], r[3], r[0], r[1], data);
+    }
+
     private WrapperPlayServerMapData mapPacket(int index, byte[] tile) {
         return new WrapperPlayServerMapData(
                 mapIds[index],
@@ -540,6 +598,11 @@ public final class VirtualScreen {
 
     // Centre de l'ecran en coordonnees monde (moyenne des centres de tuiles), sert a ancrer
     // l'audio spatialise. Rend {x, y, z}.
+    // viewers du moment (vue en lecture, thread-safe) : qui entend le son pcm de l'ecran
+    public java.util.Collection<Player> getViewers() {
+        return java.util.Collections.unmodifiableSet(viewers);
+    }
+
     public double[] getCenter() {
         double x = 0, y = 0, z = 0;
         for (Vector3d p : positions) {

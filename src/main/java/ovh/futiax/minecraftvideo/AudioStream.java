@@ -1,5 +1,6 @@
 package ovh.futiax.minecraftvideo;
 
+
 import java.io.BufferedReader;
 import java.io.Closeable;
 import java.io.IOException;
@@ -113,8 +114,8 @@ public final class AudioStream implements Closeable {
             // pipe : on peut faire waitFor d'abord et lire apres.
             if (!process.waitFor(20, java.util.concurrent.TimeUnit.SECONDS)) {
                 process.destroyForcibly();
-                logger.warning("ffprobe timed out probing audio channels of '"
-                        + source + "'; assuming a 5.1 source.");
+                logger.warning(Lang.t("ffprobe a mis trop de temps à analyser les canaux audio de '", "ffprobe took too long to analyze the audio channels of '")
+                        + source + Lang.t("' ; source supposée 5.1.", "'; assuming a 5.1 source."));
                 return -1;
             }
             String out = new String(process.getInputStream().readAllBytes(),
@@ -126,8 +127,8 @@ public final class AudioStream implements Closeable {
             process.destroyForcibly(); // non-null : start() a reussi
             return -1;
         } catch (IOException | NumberFormatException e) {
-            logger.warning("ffprobe (" + ffprobePath + ") could not probe '" + source
-                    + "' (" + e.getMessage() + "); assuming a 5.1 source.");
+            logger.warning("ffprobe (" + ffprobePath + Lang.t(") n'a pas pu analyser '", ") could not analyze '") + source
+                    + "' (" + e.getMessage() + Lang.t(") ; source supposée 5.1.", "); assuming a 5.1 source."));
             return -1;
         }
     }

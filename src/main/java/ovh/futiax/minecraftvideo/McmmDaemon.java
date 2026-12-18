@@ -1,5 +1,6 @@
 package ovh.futiax.minecraftvideo;
 
+
 import com.github.retrooper.packetevents.PacketEvents;
 import com.github.retrooper.packetevents.manager.player.PlayerManager;
 import com.github.retrooper.packetevents.protocol.component.ComponentTypes;
@@ -61,6 +62,7 @@ public final class McmmDaemon {
     private static final int OP_FRAME_STATS   = 0x17;
     private static final int OP_SESSION_START = 0x18;
     private static final int OP_SESSION_END   = 0x19;
+    private static final int OP_TILES_PATCHES = 0x1A;   // rectangles changes (vmc patches on)
 
     private static final int MAX_PLAYERS  = 64;
     private static final int CONSOLE_SLOT = 0xFF;
@@ -78,6 +80,9 @@ public final class McmmDaemon {
     private DebugTimings timings;
     private volatile String lastRequestedSource = "";
     private volatile String activePlaySource = "";
+    // Session C en cours (OP_SESSION_START .. OP_SESSION_END) et attente de sa fin dans stop().
+    private volatile boolean sessionActive;
+    private volatile java.util.concurrent.CountDownLatch sessionEndLatch;
     private volatile String activeRender = "normal";
     private volatile String activeWall = "wan";
     private volatile int activeW = 4;
@@ -98,6 +103,36 @@ public final class McmmDaemon {
         return process != null && process.isAlive();
     }
 
+    // omp-wait-policy (config, /vmc omp) : comment les threads OpenMP de mcmm attendent entre deux
+    // regions paralleles. passive (defaut, aussi si absent ou vide) = sommeil tout de suite ; default =
+    // defaut libgomp (attente active un moment, puis sommeil) ; active = attente active. Mesure sur
+    // N5105 : passive = -1,1 coeur machine, sortie identique (RAPPORT 2.7). Lu au demarrage de mcmm.
+    // data-skip : off -> -1, sinon la tolerance en % (0 par defaut). Mal ecrit -> 0.
+    static int dataSkip(org.bukkit.configuration.file.FileConfiguration config) {
+        String v = config.getString("data-skip", "0");
+        if (v == null || v.isBlank()) return 0;
+        v = v.trim().toLowerCase(java.util.Locale.ROOT);
+        if (v.equals("off") || v.equals("false") || v.equals("none")) return -1;
+        try {
+            return Math.max(0, Math.min(10000, Integer.parseInt(v)));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    static String ompPolicy(org.bukkit.configuration.file.FileConfiguration config) {
+        String p = config.getString("omp-wait-policy", "passive");
+        p = p == null || p.isBlank() ? "passive" : p.toLowerCase(java.util.Locale.ROOT);
+        return p.equals("default") || p.equals("active") ? p : "passive";
+    }
+
+    static void applyOmpPolicy(org.bukkit.configuration.file.FileConfiguration config, ProcessBuilder pb) {
+        String p = ompPolicy(config);
+        if (!p.equals("default")) {
+            pb.environment().put("OMP_WAIT_POLICY", p.toUpperCase(java.util.Locale.ROOT));
+        }
+    }
+
     // Demarre le demon C s'il ne tourne pas deja.
     public synchronized boolean start() {
         if (isRunning()) {
@@ -106,14 +141,22 @@ public final class McmmDaemon {
         String mcmmPath = plugin.resolveMcmmPath();
         String palettePath = plugin.resolvePalettePath();
         if (mcmmPath == null || palettePath == null) {
-            plugin.getLogger().warning("[C-Daemon] mcmm ou palette introuvable, impossible de demarrer.");
+            plugin.getLogger().warning(Lang.t("[C-Daemon] mcmm ou palette introuvable, impossible de demarrer.", "[C-Daemon] mcmm or palette not found, cannot start."));
             return false;
         }
 
         try {
-            process = new ProcessBuilder(mcmmPath, "--daemon", "--palette", palettePath).start();
+            java.util.List<String> cmd = new java.util.ArrayList<>(List.of(mcmmPath, "--daemon", "--palette", palettePath));
+            String hw = plugin.getConfig().getString("ffmpeg-hwaccel", "none");
+            if (hw != null && !hw.isBlank() && !hw.equalsIgnoreCase("none")) {
+                cmd.add("--hwaccel");
+                cmd.add(hw.toLowerCase(java.util.Locale.ROOT));
+            }
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            applyOmpPolicy(plugin.getConfig(), pb);
+            process = pb.start();
         } catch (IOException e) {
-            plugin.getLogger().warning("[C-Daemon] Echec du lancement de mcmm --daemon : " + e.getMessage());
+            plugin.getLogger().warning(Lang.t("[C-Daemon] Echec du lancement de mcmm --daemon : ", "[C-Daemon] Failed to start mcmm --daemon: ") + e.getMessage());
             process = null;
             return false;
         }
@@ -132,7 +175,7 @@ public final class McmmDaemon {
 
         // Envoie la position des joueurs toutes les 5 ticks (4x/s)
         stateTask = plugin.getServer().getScheduler()
-                .runTaskTimer(plugin.host(), this::sendStatesTick, 5L, 5L);
+                .runTaskTimer(plugin, this::sendStatesTick, 5L, 5L);
 
         plugin.getLogger().info("[C-Daemon] Processus mcmm --daemon demarre (PID " + process.pid() + ").");
         return true;
@@ -148,9 +191,35 @@ public final class McmmDaemon {
         sendCmdPacket(CONSOLE_SLOT, 0, 0, 0, 0, 0f, "vmc fps " + fps);
         sendCmdPacket(CONSOLE_SLOT, 0, 0, 0, 0, 0f, "vmc render " + render);
         sendCmdPacket(CONSOLE_SLOT, 0, 0, 0, 0, 0f, "vmc data " + wall);
+        sendCmdPacket(CONSOLE_SLOT, 0, 0, 0, 0, 0f, "vmc qmin " + plugin.getConfig().getInt("data-qmin", 32));
+        sendCmdPacket(CONSOLE_SLOT, 0, 0, 0, 0, 0f, "vmc patches "
+                + (plugin.getConfig().getBoolean("map-patches", true) ? "on" : "off"));
+        int skip = dataSkip(plugin.getConfig());
+        sendCmdPacket(CONSOLE_SLOT, 0, 0, 0, 0, 0f, "vmc skip " + (skip < 0 ? "off" : Integer.toString(skip))
+                + " " + Math.max(1, plugin.getConfig().getInt("data-refresh-frames", 40)));
     }
 
-    public synchronized void stop() {
+    // Arret du demon. Si une video tourne, on la fait d'abord arreter par le C : il renvoie alors
+    // la destruction de l'ecran (OP_DESTROY) puis OP_SESSION_END, que le thread stdout relaie aux
+    // joueurs. Tuer le process directement laissait l'ecran fantome chez les clients (et un
+    // nouvel ecran pose au meme endroit se battait avec lui : tuiles figees en damier).
+    // L'attente se fait HORS du verrou : le thread stdout prend ce verrou (closeTimings,
+    // logDaemonTimings) et doit pouvoir avancer jusqu'a OP_SESSION_END.
+    public void stop() {
+        if (sessionActive && isRunning()) {
+            java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+            sessionEndLatch = latch;
+            sendCmdPacket(CONSOLE_SLOT, 0, 0, 0, 0, 0f, "video stop");
+            try {
+                latch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        stopNow();
+    }
+
+    private synchronized void stopNow() {
         closeTimings();
         if (stateTask != null) {
             stateTask.cancel();
@@ -207,7 +276,7 @@ public final class McmmDaemon {
     // en tache de fond en fichier local avant d'envoyer la commande au C.
     public void forwardCommand(CommandSender sender, String rootCmd, String[] args) {
         if (!isRunning() && !start()) {
-            sender.sendMessage("[MinecraftVideo] C-Daemon could not be started.");
+            sender.sendMessage(Lang.t("[MinecraftVideo] Le daemon C n'a pas pu démarrer.", "[MinecraftVideo] The C daemon could not start."));
             return;
         }
 
@@ -215,13 +284,30 @@ public final class McmmDaemon {
         int worldHash = 0;
         double x = 0, y = 0, z = 0;
         float yaw = 0f;
-        if (sender instanceof Player player) {
+        // joueur direct ou /execute as <joueur> run ...
+        Player player = PlayOrigin.playerOf(sender);
+        Location loc = player != null ? player.getLocation() : null;
+        if (player != null) {
             slot = allocateSlot(player.getUniqueId());
             if (slot < 0) {
-                sender.sendMessage("[MinecraftVideo] Too many players for C-Daemon.");
+                sender.sendMessage(Lang.t("[MinecraftVideo] Trop de joueurs pour le daemon C.", "[MinecraftVideo] Too many players for the C daemon."));
                 return;
             }
-            Location loc = player.getLocation();
+        }
+        // /video play : ecran devant le joueur, ou a "at <x> <y> <z> [yaw]" (console, command
+        // block). Le C accepte le slot console des qu'une position (monde != 0) est fournie.
+        if (rootCmd.equalsIgnoreCase("video") && args.length >= 2
+                && args[0].equalsIgnoreCase("play")) {
+            try {
+                PlayOrigin origin = PlayOrigin.resolve(sender, args);
+                loc = origin.anchor;
+                args = origin.args;
+            } catch (IllegalArgumentException e) {
+                sender.sendMessage("[MinecraftVideo] " + e.getMessage());
+                return;
+            }
+        }
+        if (loc != null) {
             worldHash = loc.getWorld() != null ? loc.getWorld().getUID().hashCode() : 0;
             x = loc.getX();
             y = loc.getY();
@@ -235,21 +321,21 @@ public final class McmmDaemon {
             String rawSource = VideoCommand.stripSurroundingQuotes(args[1]);
             lastRequestedSource = rawSource;
             if (plugin.getMediaCache().isCacheable(rawSource)) {
-                sender.sendMessage("[MinecraftVideo] [C-Daemon] Fetching remote source...");
+                sender.sendMessage(Lang.t("[MinecraftVideo] [Daemon C] Récupération de la source distante...", "[MinecraftVideo] [C daemon] Fetching the remote source..."));
                 final int fSlot = slot;
                 final int fWorld = worldHash;
                 final double fx = x, fy = y, fz = z;
                 final float fYaw = yaw;
                 final String[] copyArgs = args.clone();
                 plugin.getMediaCache().reference(rawSource);
-                plugin.getServer().getScheduler().runTaskAsynchronously(plugin.host(), () -> {
+                plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
                     try {
                         String localPath = plugin.getMediaCache().acquire(rawSource, () -> !isRunning());
                         copyArgs[1] = "\"" + localPath + "\"";
                         sendCmdPacket(fSlot, fWorld, fx, fy, fz, fYaw, buildCmdLine(rootCmd, copyArgs));
                     } catch (IOException e) {
                         plugin.getMediaCache().release(rawSource);
-                        sender.sendMessage("[MinecraftVideo] Download failed: " + e.getMessage());
+                        sender.sendMessage(Lang.t("[MinecraftVideo] Téléchargement échoué : ", "[MinecraftVideo] Download failed: ") + e.getMessage());
                     }
                 });
                 return;
@@ -395,12 +481,41 @@ public final class McmmDaemon {
                 plugin.getLogger().info("[C-Daemon] Flux stdout ferme.");
             } catch (IOException e) {
                 if (isRunning()) {
-                    plugin.getLogger().warning("[C-Daemon] Erreur lecture stdout : " + e.getMessage());
+                    plugin.getLogger().warning(Lang.t("[C-Daemon] Erreur lecture stdout : ", "[C-Daemon] stdout read error: ") + e.getMessage());
                 }
             }
         }, "MinecraftVideo-daemon-stdout");
         t.setDaemon(true);
         t.start();
+    }
+
+    // Derniere version entiere de chaque tuile (id de map -> pixels), pour /vmc snapshot en patchs.
+    private final java.util.Map<Integer, byte[]> fullTiles = new java.util.concurrent.ConcurrentHashMap<>();
+
+    // Ecrit les paquets map dans UN bundle par viewer du masque (cf VirtualScreen.sendBundle).
+    private void sendBundleToViewers(long viewerMask, List<WrapperPlayServerMapData> packets) {
+        long sendStart = System.nanoTime();
+        PlayerManager players = PacketEvents.getAPI().getPlayerManager();
+        for (int s = 0; s < MAX_PLAYERS; s++) {
+            if ((viewerMask & (1L << s)) == 0) continue;
+            Player viewer = playerAtSlot(s);
+            if (viewer == null || !viewer.isOnline()) continue;
+            // On teste isWritable AVANT d'ecrire la frame (50 ms apres la frame precedente,
+            // exactement comme VirtualScreen), jamais juste apres avoir mis 160 Ko dans le
+            // buffer Netty (dont le high-water mark par defaut est de 64 Ko).
+            if (!isWritable(viewer)) {
+                sendPacket(EVT_WRITABLE, new byte[] { (byte) s, 0 });
+                continue;
+            }
+            players.writePacket(viewer, new WrapperPlayServerBundle());
+            for (WrapperPlayServerMapData pkt : packets) {
+                players.writePacket(viewer, pkt);
+            }
+            players.sendPacket(viewer, new WrapperPlayServerBundle());
+        }
+        long endNanos = System.nanoTime();
+        lastBundleFinishNanos = endNanos;
+        lastSendNanos += endNanos - sendStart;
     }
 
     private void handleDaemonInstruction(int opcode, int len, DataInputStream in) throws IOException {
@@ -412,12 +527,16 @@ public final class McmmDaemon {
                 int count = in.readUnsignedShort();
                 Player viewer = playerAtSlot(slot);
                 PlayerManager players = PacketEvents.getAPI().getPlayerManager();
+                int[] spawnedMaps = new int[count];
+                double[][] centers = new double[count][];
                 for (int i = 0; i < count; i++) {
                     int entityId = in.readInt();
                     int mapId = in.readInt();
+                    spawnedMaps[i] = mapId;
                     double x = in.readDouble();
                     double y = in.readDouble();
                     double z = in.readDouble();
+                    centers[i] = new double[] { x, y, z };
                     if (viewer != null && viewer.isOnline()) {
                         WrapperPlayServerSpawnEntity spawn = new WrapperPlayServerSpawnEntity(
                                 entityId, Optional.of(UUID.randomUUID()),
@@ -439,6 +558,13 @@ public final class McmmDaemon {
                         players.sendPacket(viewer, new WrapperPlayServerEntityMetadata(entityId, data));
                     }
                 }
+                // /vmc snapshot : l'ordre des tuiles (le meme ecran est respawne pour chaque viewer)
+                int cols = activeW * activeH == count ? activeW : count == 15 ? 5 : count == 8 ? 4 : count;
+                FrameSnapshot.setScreenIfNew(spawnedMaps, cols, count / Math.max(cols, 1));
+                if (viewer != null) {   // /video watch : meme geometrie pour chaque viewer
+                    ScreenCamera.setScreen(viewer.getWorld(), centers, frameYaw,
+                            ScreenCamera.distanceFor(plugin.getConfig(), cols, count / Math.max(cols, 1)));
+                }
             }
             case OP_TILES_BUNDLE -> {
                 long viewerMask = in.readLong();
@@ -448,34 +574,46 @@ public final class McmmDaemon {
                     int mapId = in.readInt();
                     byte[] pixels = new byte[TILE_BYTES];
                     in.readFully(pixels);
+                    fullTiles.put(mapId, pixels);
+                    FrameSnapshot.tile(mapId, pixels);            // par reference, /vmc snapshot
                     packets.add(new WrapperPlayServerMapData(
                             mapId, (byte) 0, false, true, Collections.emptyList(),
                             128, 128, 0, 0, pixels));
                 }
-                long sendStart = System.nanoTime();
-                PlayerManager players = PacketEvents.getAPI().getPlayerManager();
-                for (int s = 0; s < MAX_PLAYERS; s++) {
-                    if ((viewerMask & (1L << s)) == 0) continue;
-                    Player viewer = playerAtSlot(s);
-                    if (viewer == null || !viewer.isOnline()) continue;
-                    // On teste isWritable AVANT d'ecrire la frame (50 ms apres la frame precedente,
-                    // exactement comme VirtualScreen), jamais juste apres avoir mis 160 Ko dans le
-                    // buffer Netty (dont le high-water mark par defaut est de 64 Ko).
-                    if (!isWritable(viewer)) {
-                        sendPacket(EVT_WRITABLE, new byte[] { (byte) s, 0 });
-                        continue;
+                FrameSnapshot.frameDone();
+                sendBundleToViewers(viewerMask, packets);
+            }
+            // Comme TILES_BUNDLE, mais seul le rectangle qui a change de chaque tuile (x, y, w, h) : le
+            // paquet map vanilla porte un rectangle. La tuile entiere est reconstruite ici pour
+            // /vmc snapshot (fullTiles, mis a jour par les deux opcodes).
+            case OP_TILES_PATCHES -> {
+                long viewerMask = in.readLong();
+                int count = in.readUnsignedShort();
+                List<WrapperPlayServerMapData> packets = new ArrayList<>(count);
+                for (int i = 0; i < count; i++) {
+                    int mapId = in.readInt();
+                    int x = in.readUnsignedByte(), y = in.readUnsignedByte();
+                    int w = in.readUnsignedByte() + 1, h = in.readUnsignedByte() + 1;
+                    byte[] data = new byte[w * h];
+                    in.readFully(data);
+                    byte[] full = fullTiles.get(mapId);
+                    if (full != null) {
+                        full = full.clone();                      // FrameSnapshot garde la reference
+                        for (int r = 0; r < h; r++) {
+                            System.arraycopy(data, r * w, full, (y + r) * 128 + x, w);
+                        }
+                        fullTiles.put(mapId, full);
+                        FrameSnapshot.tile(mapId, full);
                     }
-                    players.writePacket(viewer, new WrapperPlayServerBundle());
-                    for (WrapperPlayServerMapData pkt : packets) {
-                        players.writePacket(viewer, pkt);
-                    }
-                    players.sendPacket(viewer, new WrapperPlayServerBundle());
+                    packets.add(new WrapperPlayServerMapData(
+                            mapId, (byte) 0, false, true, Collections.emptyList(),
+                            w, h, x, y, data));
                 }
-                long endNanos = System.nanoTime();
-                lastBundleFinishNanos = endNanos;
-                lastSendNanos += endNanos - sendStart;
+                FrameSnapshot.frameDone();
+                sendBundleToViewers(viewerMask, packets);
             }
             case OP_SESSION_START -> {
+                sessionActive = true;
                 closeTimings();
                 activeW = in.readUnsignedShort();
                 activeH = in.readUnsignedShort();
@@ -497,6 +635,12 @@ public final class McmmDaemon {
                 timings = new DebugTimings();
             }
             case OP_SESSION_END -> {
+                sessionActive = false;
+                ScreenCamera.clearScreen();
+                java.util.concurrent.CountDownLatch latch = sessionEndLatch;
+                if (latch != null) {
+                    latch.countDown();   // avant closeTimings() : stop() attend peut-etre
+                }
                 closeTimings();
             }
             case OP_FRAME_STATS -> {
@@ -529,7 +673,7 @@ public final class McmmDaemon {
                 int mlen = in.readUnsignedShort();
                 byte[] bytes = new byte[mlen];
                 in.readFully(bytes);
-                String msg = new String(bytes, StandardCharsets.UTF_8);
+                String msg = DaemonText.translate(new String(bytes, StandardCharsets.UTF_8));
                 if (slot == CONSOLE_SLOT) {
                     plugin.getLogger().info(msg);
                 } else {
@@ -572,9 +716,9 @@ public final class McmmDaemon {
                     activeRender, activeWall, activeW, activeH, activeFps);
             try {
                 timings.startWriting(file, meta);
-                plugin.getLogger().info("[C-Daemon] Debug timings: writing " + file);
+                plugin.getLogger().info(Lang.t("[C-Daemon] Mesures de debug : écriture de ", "[C-Daemon] Debug timings: writing ") + file);
             } catch (IOException e) {
-                plugin.getLogger().warning("[C-Daemon] Debug timings: cannot write " + file + " (" + e + ")");
+                plugin.getLogger().warning(Lang.t("[C-Daemon] Mesures de debug : impossible d'écrire ", "[C-Daemon] Debug timings: cannot write ") + file + " (" + e + ")");
                 plugin.setDebugTimings(false);
             }
         } else if (!plugin.isDebugTimings()) {

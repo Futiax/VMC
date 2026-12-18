@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build mcdata: bump version, compile with Maven, zip the resource pack into the jar.
+# Build VMC: bump version, compile with Maven, zip the resource pack into the jar.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -23,4 +23,4 @@ fi
 
 # --- compile ---
 mvn -q -DskipTests package
-echo "built target/mcdata-$NEWVER.jar"
+echo "built target/vmc-$NEWVER.jar"

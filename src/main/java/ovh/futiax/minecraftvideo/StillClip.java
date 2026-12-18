@@ -1,5 +1,6 @@
 package ovh.futiax.minecraftvideo;
 
+
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -73,17 +74,17 @@ final class StillClip {
             if (!process.waitFor(TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)) {
                 process.destroyForcibly();
                 Files.deleteIfExists(out);
-                throw new IOException("ffmpeg timed out preparing the image");
+                throw new IOException(Lang.t("ffmpeg a mis trop de temps à préparer l'image", "ffmpeg took too long to prepare the image"));
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             process.destroyForcibly();
             Files.deleteIfExists(out);
-            throw new IOException("interrupted while preparing the image");
+            throw new IOException(Lang.t("interrompu pendant la préparation de l'image", "interrupted while preparing the image"));
         }
         if (process.exitValue() != 0 || Files.size(out) == 0) {
             Files.deleteIfExists(out);
-            throw new IOException("ffmpeg could not read this image (" + String.join(" ", tail) + ")");
+            throw new IOException(Lang.t("ffmpeg n'a pas pu lire cette image (", "ffmpeg could not read this image (") + String.join(" ", tail) + ")");
         }
         return out;
     }

@@ -5,12 +5,12 @@
     <modelVersion>4.0.0</modelVersion>
 
     <groupId>ovh.futiax</groupId>
-    <artifactId>mcdata</artifactId>
-    <version>1.1.4</version>
+    <artifactId>vmc</artifactId>
+    <version>2.0.0</version>
     <packaging>jar</packaging>
 
-    <name>MCDATA</name>
-    <description>Universal map-data channel: server pushes arbitrary data through map packets, resource-pack shaders read it back. Hosts all POCs (probe, video, doom, ...).</description>
+    <name>VMC</name>
+    <description>Videos, photos and live streams on virtual map screens (packets only), with sound through vanilla sound packets or Simple Voice Chat.</description>
 
     <properties>
         <maven.compiler.release>21</maven.compiler.release>
@@ -48,7 +48,7 @@
             <version>2.13.0</version>
             <scope>provided</scope>
         </dependency>
-        <!-- Simple Voice Chat API (audio des videos VMC) : fourni par le plugin SVC, softdepend. -->
+        <!-- Simple Voice Chat API (son des videos en mode svc) : fourni par le plugin SVC, softdepend. -->
         <dependency>
             <groupId>de.maxhenkel.voicechat</groupId>
             <artifactId>voicechat-api</artifactId>
@@ -81,6 +81,26 @@
                 <excludes>
                     <exclude>plugin.yml</exclude>
                 </excludes>
+            </resource>
+            <!-- Sources lues par /vmc explain (clic sur un bloc : extrait de code) -->
+            <resource>
+                <directory>src/main/java</directory>
+                <targetPath>explain-src/java</targetPath>
+                <filtering>false</filtering>
+            </resource>
+            <resource>
+                <directory>src/main/resources/natives</directory>
+                <targetPath>explain-src/natives</targetPath>
+                <filtering>false</filtering>
+                <includes>
+                    <include>*.c</include>
+                    <include>*.h</include>
+                </includes>
+            </resource>
+            <resource>
+                <directory>pack/assets/minecraft/shaders</directory>
+                <targetPath>explain-src/shaders</targetPath>
+                <filtering>false</filtering>
             </resource>
         </resources>
     </build>

@@ -1,5 +1,6 @@
 package ovh.futiax.minecraftvideo;
 
+
 import java.io.BufferedWriter;
 import java.io.Closeable;
 import java.io.IOException;
@@ -218,7 +219,7 @@ final class DebugTimings implements Closeable {
             cpu = new ArrayList<>(samples);
         }
         if (window.isEmpty()) {
-            return new String[] {"Timings: no frame measured in the last minute"};
+            return new String[] {Lang.t("Mesures : aucune image mesurée dans la dernière minute", "Timings: no frame measured in the last minute")};
         }
 
         int n = window.size();
@@ -249,20 +250,20 @@ final class DebugTimings implements Closeable {
         double slowestMs = totals[Math.min(n - 1, (int) (n * 0.99))] / 1e3;
         double margin = budgetMs / workMs;
         double slowestMargin = budgetMs / slowestMs;
-        String verdict = margin < 1 ? "BEHIND real time, lower fps/size"
-                : slowestMargin < 1 ? "peaks over budget" : "OK";
+        String verdict = margin < 1 ? Lang.t("EN RETARD sur le temps réel, baisse les fps ou la taille", "BEHIND real time, lower the fps or the size")
+                : slowestMargin < 1 ? Lang.t("pics au-dessus du budget", "spikes above budget") : "OK";
         long seconds = Math.round((window.get(n - 1).nanos() - window.get(0).nanos()) / 1e9);
 
         List<String> lines = new ArrayList<>();
-        lines.add(String.format("Last %d s: %.1f ms/frame vs %.1f ms budget (ffmpeg wait %.1f + encode %.1f + send %.1f)",
+        lines.add(String.format(Lang.t("Dernières %d s : %.1f ms/image pour un budget de %.1f ms (attente ffmpeg %.1f + encodage %.1f + envoi %.1f)", "Last %d s: %.1f ms/frame for a %.1f ms budget (ffmpeg wait %.1f + encode %.1f + send %.1f)"),
                 seconds, workMs, budgetMs, ffmpeg / 1e3 / n, convert / 1e3 / n, send / 1e3 / n));
-        lines.add(String.format("Margin: x%.2f on average, x%.2f on the slowest 1%% — %s",
+        lines.add(String.format(Lang.t("Marge : x%.2f en moyenne, x%.2f sur le 1%% le plus lent : %s", "Headroom: x%.2f on average, x%.2f on the slowest 1%%: %s"),
                 margin, slowestMargin, verdict));
         if (saturated > 0) {
-            lines.add(String.format("Full wall: %d%% of frames, encode %.1f ms (q search %.1f)",
+            lines.add(String.format(Lang.t("Mur plein : %d%% des images, encodage %.1f ms (recherche de q %.1f)", "Full wall: %d%% of frames, encode %.1f ms (q search %.1f)"),
                     Math.round(100.0 * saturated / n), satConvert / 1e3 / saturated, satSearch / 1e3 / saturated));
         }
-        lines.add(String.format("Late: %d frame(s), image now %.1f s behind, %d frame(s) skipped to catch up",
+        lines.add(String.format(Lang.t("Retard : %d image(s), %.1f s de retard actuellement, %d image(s) sautée(s) pour rattraper", "Lag: %d frame(s), %.1f s behind right now, %d frame(s) skipped to catch up"),
                 late, window.get(n - 1).late() / 1e9, skipped));
         String cpuLine = describeCpu(cpu);
         if (cpuLine != null) {
@@ -293,7 +294,7 @@ final class DebugTimings implements Closeable {
             return null;
         }
         double t = millis;
-        return String.format("CPU: mcmm %.2f + ffmpeg %.2f + Netty %.2f + other Java %.2f cores, machine %d%%",
+        return String.format(Lang.t("CPU : mcmm %.2f + ffmpeg %.2f + Netty %.2f + reste de Java %.2f cœurs, machine %d%%", "CPU: mcmm %.2f + ffmpeg %.2f + Netty %.2f + rest of Java %.2f cores, machine %d%%"),
                 mcmm / t, ffmpeg / t, netty / t, Math.max(java - netty, 0) / t, pct / counted);
     }
 

@@ -31,6 +31,7 @@ layout(location = 1) out float cylindricalVertexDistance;
 layout(location = 2) out vec4 vertexColor;
 layout(location = 3) out vec2 texCoord0;
 layout(location = 4) flat out int mcdataBeacon;
+layout(location = 5) flat out vec4 mcdataProj;
 
 // Signature MCDATA : 4 texels de couleurs fixes en ligne 0. Les RGB correspondent aux
 // map colors 73, 77, 81, 85 (voir DataEncoder.SIGNATURE).
@@ -61,12 +62,18 @@ void main() {
     texCoord0 = UV0;
 
     mcdataBeacon = 0;
+    mcdataProj = vec4(1.0, 1.0, 0.05, 512.0);
 #if !defined(IS_GUI) && !defined(IS_SEE_THROUGH)
     if (isBeacon()) {
         // Quart bas-gauche de l'ecran, profondeur near-clip (0.15 bloc devant la camera).
         vec4 nearClip = ProjMat * vec4(0.0, 0.0, -0.15, 1.0);
         gl_Position = vec4(vec2(UV0.x - 1.0, -UV0.y) * nearClip.w, nearClip.z, nearClip.w);
         mcdataBeacon = 1;
+        float tanX = 1.0 / max(abs(ProjMat[0][0]), 0.0001);
+        float tanY = 1.0 / max(abs(ProjMat[1][1]), 0.0001);
+        float zNear = abs(ProjMat[3][2] / (ProjMat[2][2] - 1.0));
+        float zFar = abs(ProjMat[3][2] / (ProjMat[2][2] + 1.0));
+        mcdataProj = vec4(tanX, tanY, zNear, zFar);
     }
 #endif
 }

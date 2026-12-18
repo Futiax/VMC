@@ -5,8 +5,9 @@ name: Build & Release
 # with the jar attached. Commits that don't change the version just build and
 # upload a throwaway artifact (Actions tab), so nothing is released twice.
 #
-# No native toolchain / ffmpeg needed: the mcmm and Doom engine binaries are committed under
-# src/main/resources/, so `mvn package` alone produces a working jar (MCDATA + VMC + DOOMMC).
+# No native toolchain / ffmpeg needed: the mcmm binary is committed under src/main/resources/,
+# so `mvn package` alone produces a working jar. The MCDATA plugin (Futiax/MCDATA) builds against
+# this repo's main branch.
 
 on:
   push:
@@ -38,7 +39,7 @@ jobs:
       - name: Build with Maven
         run: mvn -B clean package
 
-      # Le pack complet (MCDATA + VMC + DOOMMC) a ses propres releases, une par contenu (pack.id,
+      # Le pack de VMC (MCDATA publie le sien) a ses propres releases, une par contenu (pack.id,
       # ecrit par make-pack.sh) : .../releases/download/pack-<id>/pack.zip. Publie a chaque push si
       # besoin, meme sans bump de version, et jamais marque "Latest" : c'est le plugin.
       - name: Publish the resource pack
@@ -53,7 +54,7 @@ jobs:
             gh release create "pack-$id" src/main/resources/pack.zip \
               --target "$GITHUB_SHA" \
               --title "Resource pack $id" \
-              --notes "MCDATA resource pack (MCDATA + VMC + DOOMMC, Minecraft 26.3). Pushed to players by the plugin." \
+              --notes "VMC resource pack (video post effects, core text shaders, pcm sound grains; Minecraft 26.3). Pushed to players by the plugin." \
               --latest=false
           fi
 
@@ -69,8 +70,8 @@ jobs:
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: mcdata-${{ steps.version.outputs.version }}
-          path: target/mcdata-*.jar
+          name: vmc-${{ steps.version.outputs.version }}
+          path: target/vmc-*.jar
           if-no-files-found: error
 
       # Publish a Release only when this version hasn't been released yet, so a
@@ -93,6 +94,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "v${{ steps.version.outputs.version }}" \
-            "target/mcdata-${{ steps.version.outputs.version }}.jar" \
+            "target/vmc-${{ steps.version.outputs.version }}.jar" \
             --title "v${{ steps.version.outputs.version }}" \
             --generate-notes

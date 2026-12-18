@@ -6,3 +6,4 @@ src/main/resources/pack.id
 *.lut
 *.lut.tmp.*
 __pycache__/
+tools/pcm/out/

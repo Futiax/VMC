@@ -1,0 +1,250 @@
+{
+  "pcm.t00": {
+    "sounds": [
+      {
+        "name": "vmc:pcm/t00",
+        "preload": true
+      }
+    ]
+  },
+  "pcm.t01": {
+    "sounds": [
+      {
+        "name": "vmc:pcm/t01",
+        "preload": true
+      }
+    ]
+  },
+  "pcm.t02": {
+    "sounds": [
+      {
+        "name": "vmc:pcm/t02",
+        "preload": true
+      }
+    ]
+  },
+  "pcm.t03": {
+    "sounds": [
+      {
+        "name": "vmc:pcm/t03",
+        "preload": true
+      }
+    ]
+  },
+  "pcm.t04": {
+    "sounds": [
+      {
+        "name": "vmc:pcm/t04",
+        "preload": true
+      }
+    ]
+  },
+  "pcm.t05": {
+    "sounds": [
+      {
+        "name": "vmc:pcm/t05",
+        "preload": true
+      }
+    ]
+  },
+  "pcm.t06": {
+    "sounds": [
+      {
+        "name": "vmc:pcm/t06",
+        "preload": true
+      }
+    ]
+  },
+  "pcm.t07": {
+    "sounds": [
+      {
+        "name": "vmc:pcm/t07",
+        "preload": true
+      }
+    ]
+  },
+  "pcm.t08": {
+    "sounds": [
+      {
+        "name": "vmc:pcm/t08",
+        "preload": true
+      }
+    ]
+  },
+  "pcm.t09": {
+    "sounds": [
+      {
+        "name": "vmc:pcm/t09",
+        "preload": true
+      }
+    ]
+  },
+  "pcm.t10": {
+    "sounds": [
+      {
+        "name": "vmc:pcm/t10",
+        "preload": true
+      }
+    ]
+  },
+  "pcm.t11": {
+    "sounds": [
+      {
+        "name": "vmc:pcm/t11",
+        "preload": true
+      }
+    ]
+  },
+  "pcm.t12": {
+    "sounds": [
+      {
+        "name": "vmc:pcm/t12",
+        "preload": true
+      }
+    ]
+  },
+  "pcm.t13": {
+    "sounds": [
+      {
+        "name": "vmc:pcm/t13",
+        "preload": true
+      }
+    ]
+  },
+  "pcm.t14": {
+    "sounds": [
+      {
+        "name": "vmc:pcm/t14",
+        "preload": true
+      }
+    ]
+  },
+  "pcm.t15": {
+    "sounds": [
+      {
+        "name": "vmc:pcm/t15",
+        "preload": true
+      }
+    ]
+  },
+  "pcm.n0": {
+    "sounds": [
+      {
+        "name": "vmc:pcm/n0_0",
+        "preload": true
+      },
+      {
+        "name": "vmc:pcm/n0_1",
+        "preload": true
+      },
+      {
+        "name": "vmc:pcm/n0_2",
+        "preload": true
+      },
+      {
+        "name": "vmc:pcm/n0_3",
+        "preload": true
+      }
+    ]
+  },
+  "pcm.n1": {
+    "sounds": [
+      {
+        "name": "vmc:pcm/n1_0",
+        "preload": true
+      },
+      {
+        "name": "vmc:pcm/n1_1",
+        "preload": true
+      },
+      {
+        "name": "vmc:pcm/n1_2",
+        "preload": true
+      },
+      {
+        "name": "vmc:pcm/n1_3",
+        "preload": true
+      }
+    ]
+  },
+  "pcm.n2": {
+    "sounds": [
+      {
+        "name": "vmc:pcm/n2_0",
+        "preload": true
+      },
+      {
+        "name": "vmc:pcm/n2_1",
+        "preload": true
+      },
+      {
+        "name": "vmc:pcm/n2_2",
+        "preload": true
+      },
+      {
+        "name": "vmc:pcm/n2_3",
+        "preload": true
+      }
+    ]
+  },
+  "pcm.n3": {
+    "sounds": [
+      {
+        "name": "vmc:pcm/n3_0",
+        "preload": true
+      },
+      {
+        "name": "vmc:pcm/n3_1",
+        "preload": true
+      },
+      {
+        "name": "vmc:pcm/n3_2",
+        "preload": true
+      },
+      {
+        "name": "vmc:pcm/n3_3",
+        "preload": true
+      }
+    ]
+  },
+  "pcm.n4": {
+    "sounds": [
+      {
+        "name": "vmc:pcm/n4_0",
+        "preload": true
+      },
+      {
+        "name": "vmc:pcm/n4_1",
+        "preload": true
+      },
+      {
+        "name": "vmc:pcm/n4_2",
+        "preload": true
+      },
+      {
+        "name": "vmc:pcm/n4_3",
+        "preload": true
+      }
+    ]
+  },
+  "pcm.n5": {
+    "sounds": [
+      {
+        "name": "vmc:pcm/n5_0",
+        "preload": true
+      },
+      {
+        "name": "vmc:pcm/n5_1",
+        "preload": true
+      },
+      {
+        "name": "vmc:pcm/n5_2",
+        "preload": true
+      },
+      {
+        "name": "vmc:pcm/n5_3",
+        "preload": true
+      }
+    ]
+  }
+}

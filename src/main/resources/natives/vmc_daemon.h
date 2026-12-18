@@ -39,6 +39,7 @@
 #define OP_FRAME_STATS      0x17
 #define OP_SESSION_START    0x18
 #define OP_SESSION_END      0x19
+#define OP_TILES_PATCHES    0x1A   // comme TILES_BUNDLE, mais seul le rectangle qui a change de chaque tuile
 
 #define DAEMON_MAX_PLAYERS  64
 #define DAEMON_CONSOLE_SLOT 0xFF
@@ -294,6 +295,7 @@ static int  g_cfg_fps         = 10;
 static int  g_cfg_render      = RENDER_NORMAL;
 static int  g_cfg_wall        = WALL_WAN;
 static int  g_cfg_range       = 64;
+static int  g_cfg_patches     = 1;    // vmc patches on|off : rectangles changes au lieu de tuiles entieres
 static char g_cfg_post_effect[128] = "";
 
 // ==========================================================================
@@ -408,6 +410,45 @@ static void dm_send_destroy_screen(uint64_t viewer_mask) {
 
 // Envoie les tuiles selectionnees par tile_flags (ou toutes si tile_flags == NULL)
 // aux joueurs presents dans viewer_mask.
+// Patchs (OP_TILES_PATCHES) : pour chaque tuile changee, le plus petit rectangle qui contient tous ses
+// pixels changes depuis la frame PRECEDENTE (rect[i] = x, y, w, h). Valable uniquement pour un viewer
+// qui a recu cette frame precedente : les late joiners et les viewers en dette recoivent des tuiles
+// entieres (dm_send_tiles_bundle). Le paquet map vanilla porte justement un rectangle (colonnes,
+// lignes, x, z) : en rendu data le flux ne remplit pas tout le mur (macroblocs sautes, flux plus
+// court), et une tuile dont seules quelques lignes bougent n'envoie plus ses 16 Ko.
+// Format : viewer_mask u64, count u16, puis par tuile : map_id s32, x u8, y u8, w u8, h u8 (1..128),
+// puis w * h octets ligne par ligne.
+static void dm_send_tiles_patches(uint64_t viewer_mask, const uint8_t *tile_flags, uint8_t (*rect)[4]) {
+    if (viewer_mask == 0 || !g_sess.cur_tiles) return;
+    int total = g_sess.total_maps;
+    uint16_t count = 0;
+    uint32_t payload_len = 8 + 2;
+    for (int i = 0; i < total; i++) {
+        if (!tile_flags[i]) continue;
+        count++;
+        payload_len += 4 + 4 + (uint32_t)rect[i][2] * rect[i][3];
+    }
+    if (count == 0) return;
+    dm_send_header(OP_TILES_PATCHES, payload_len);
+    uint8_t head[10];
+    dm_put_u64(head, viewer_mask);
+    dm_put_u16(head + 8, count);
+    dm_write_raw(head, sizeof(head));
+    for (int i = 0; i < total; i++) {
+        if (!tile_flags[i]) continue;
+        uint8_t h8[8];
+        dm_put_s32(h8, g_sess.map_ids[i]);
+        h8[4] = rect[i][0]; h8[5] = rect[i][1];
+        h8[6] = (uint8_t)(rect[i][2] - 1); h8[7] = (uint8_t)(rect[i][3] - 1);   // 1..128 -> 0..127
+        dm_write_raw(h8, sizeof(h8));
+        const uint8_t *t = g_sess.cur_tiles + (size_t)i * MAP_PIXELS;
+        for (int y = rect[i][1]; y < rect[i][1] + rect[i][3]; y++) {
+            dm_write_raw(t + (size_t)y * MAP_SIZE + rect[i][0], rect[i][2]);
+        }
+    }
+    dm_flush();
+}
+
 static void dm_send_tiles_bundle(uint64_t viewer_mask, const uint8_t *tile_flags) {
     if (viewer_mask == 0 || !g_sess.cur_tiles) return;
     int total = g_sess.total_maps;
@@ -461,6 +502,7 @@ static void dm_refresh_viewers(void) {
             memset(g_sess.missed[s], 0, sizeof(g_sess.missed[s]));
             g_sess.has_debt[s] = 0;
             dm_send_spawn_screen((uint8_t)s);
+            vd_force_key = 1;   // son post effect n'a pas d'image precedente : rien ne doit etre saute
             if (g_sess.effect[0]) {
                 dm_send_posteffect((uint8_t)s, 1, g_sess.effect);
             }
@@ -516,6 +558,7 @@ static void dm_stop_session(void) {
 
 static int dm_start_ffmpeg_at(double seek_s) {
     dm_close_ffmpeg();
+    vd_force_key = 1;   // seek : l'image change en entier
     g_dither = (g_sess.render_mode == RENDER_DITHER);
     g_strict = (g_sess.render_mode == RENDER_STRICT);
     g_data   = (g_sess.render_mode == RENDER_DATA);
@@ -651,6 +694,7 @@ static void dm_tick_frame(void) {
     double diff_start = omp_get_wtime();
     int total = g_sess.total_maps;
     uint8_t changed[DAEMON_MAX_TILES];
+    uint8_t rect[DAEMON_MAX_TILES][4];          // x, y, w, h du changement (cf dm_send_tiles_patches)
     int changed_count = 0;
     for (int i = 0; i < total; i++) {
         const uint8_t *cur = g_sess.cur_tiles + (size_t)i * MAP_PIXELS;
@@ -658,6 +702,24 @@ static void dm_tick_frame(void) {
         if (!g_sess.has_last_frame || memcmp(cur, prv, MAP_PIXELS) != 0) {
             changed[i] = 1;
             changed_count++;
+            int x0 = MAP_SIZE, x1 = -1, y0 = MAP_SIZE, y1 = -1;
+            if (!g_sess.has_last_frame) {
+                x0 = 0; y0 = 0; x1 = MAP_SIZE - 1; y1 = MAP_SIZE - 1;
+            } else {
+                for (int y = 0; y < MAP_SIZE; y++) {
+                    const uint8_t *a = cur + (size_t)y * MAP_SIZE, *b = prv + (size_t)y * MAP_SIZE;
+                    if (memcmp(a, b, MAP_SIZE) == 0) continue;
+                    if (y < y0) y0 = y;
+                    y1 = y;
+                    int l = 0, r = MAP_SIZE - 1;
+                    while (a[l] == b[l]) l++;
+                    while (a[r] == b[r]) r--;
+                    if (l < x0) x0 = l;
+                    if (r > x1) x1 = r;
+                }
+            }
+            rect[i][0] = (uint8_t)x0; rect[i][1] = (uint8_t)y0;
+            rect[i][2] = (uint8_t)(x1 - x0 + 1); rect[i][3] = (uint8_t)(y1 - y0 + 1);
         } else {
             changed[i] = 0;
         }
@@ -709,7 +771,8 @@ static void dm_tick_frame(void) {
     }
 
     if (normal_mask != 0 && changed_count > 0) {
-        dm_send_tiles_bundle(normal_mask, changed);
+        if (g_cfg_patches) dm_send_tiles_patches(normal_mask, changed, rect);
+        else dm_send_tiles_bundle(normal_mask, changed);
     }
     double write_end = omp_get_wtime();
 
@@ -851,12 +914,14 @@ static int dm_tokenize(char *line, char **tokens, int max_tokens) {
 static void dm_cmd_video_play(uint8_t slot, int32_t world,
                               double x, double y, double z, float yaw,
                               int argc, char **argv) {
-    if (slot == DAEMON_CONSOLE_SLOT) {
-        dm_chat(slot, "[MinecraftVideo] Only players can start a video.");
+    // Console / command block : accepte des que Java a fourni une position (/video play ...
+    // at <x> <y> <z> [yaw]), reconnaissable a un monde non nul.
+    if (slot == DAEMON_CONSOLE_SLOT && world == 0) {
+        dm_chat(slot, "[MinecraftVideo] Seul un joueur peut lancer une vidéo sans position (ajoute : at <x> <y> <z> [yaw]).");
         return;
     }
     if (argc < 3) {
-        dm_chat(slot, "Usage: /video play <url-or-path> [w] [h] [fps]");
+        dm_chat(slot, "Utilisation : /video play <url-ou-chemin> [l] [h] [fps] [at <x> <y> <z> [yaw]]");
         return;
     }
 
@@ -879,7 +944,7 @@ static void dm_cmd_video_play(uint8_t slot, int32_t world,
         }
     } else {
         if (w < 1 || w > DAEMON_MAX_DIM || h < 1 || h > DAEMON_MAX_DIM) {
-            dm_chatf(slot, "[MinecraftVideo] Screen size must be between 1x1 and %dx%d maps.",
+            dm_chatf(slot, "[MinecraftVideo] La taille de l'écran doit être entre 1x1 et %dx%d cartes.",
                      DAEMON_MAX_DIM, DAEMON_MAX_DIM);
             return;
         }
@@ -890,7 +955,7 @@ static void dm_cmd_video_play(uint8_t slot, int32_t world,
     }
 
     if (fps < 1 || fps > DAEMON_MAX_FPS) {
-        dm_chatf(slot, "[MinecraftVideo] fps must be between 1 and %d.", DAEMON_MAX_FPS);
+        dm_chatf(slot, "[MinecraftVideo] Les fps doivent être entre 1 et %d.", DAEMON_MAX_FPS);
         return;
     }
 
@@ -914,7 +979,7 @@ static void dm_cmd_video_play(uint8_t slot, int32_t world,
     if (render == RENDER_DATA) {
         const vd_layout *L = vd_find_layout(w, h);
         if (!L) {
-            dm_chat(slot, "[MinecraftVideo] Internal error: invalid data wall layout.");
+            dm_chat(slot, "[MinecraftVideo] Erreur interne : disposition du mur data invalide.");
             return;
         }
         data_init(L);
@@ -935,7 +1000,7 @@ static void dm_cmd_video_play(uint8_t slot, int32_t world,
     g_sess.last_tiles = (uint8_t *)malloc(tiles_bytes);
     if (!g_sess.dst_buf || !g_sess.cur_tiles || !g_sess.last_tiles) {
         dm_stop_session();
-        dm_chat(slot, "[MinecraftVideo] Memory allocation failed in C daemon.");
+        dm_chat(slot, "[MinecraftVideo] Mémoire insuffisante dans le daemon C.");
         return;
     }
 
@@ -954,7 +1019,7 @@ static void dm_cmd_video_play(uint8_t slot, int32_t world,
 
     if (dm_start_ffmpeg_at(0.0) != 0) {
         dm_stop_session();
-        dm_chat(slot, "[MinecraftVideo] Failed to start ffmpeg pipe.");
+        dm_chat(slot, "[MinecraftVideo] Impossible de démarrer ffmpeg.");
         return;
     }
 
@@ -976,7 +1041,7 @@ static void dm_cmd_video_play(uint8_t slot, int32_t world,
     }
 
     dm_refresh_viewers();
-    dm_chatf(slot, "[MinecraftVideo] [C-Daemon] Starting %s on a %dx%d screen at %d fps (%s)...",
+    dm_chatf(slot, "[MinecraftVideo] [Daemon C] Lancement de %s sur un écran de %dx%d cartes à %d fps (%s)...",
              g_sess.source, w, h, fps, dm_render_name(render));
 }
 
@@ -992,30 +1057,30 @@ static void dm_handle_video_cmd(uint8_t slot, int32_t world,
         dm_cmd_video_play(slot, world, x, y, z, yaw, argc, argv);
     } else if (strcmp(sub, "stop") == 0) {
         if (!g_sess.active) {
-            dm_chat(slot, "[MinecraftVideo] No video is playing.");
+            dm_chat(slot, "[MinecraftVideo] Aucune vidéo en cours.");
             return;
         }
         dm_stop_session();
-        dm_chat(slot, "[MinecraftVideo] Stopped.");
+        dm_chat(slot, "[MinecraftVideo] Vidéo arrêtée.");
     } else if (strcmp(sub, "pause") == 0) {
         if (!g_sess.active) {
-            dm_chat(slot, "[MinecraftVideo] No video is playing.");
+            dm_chat(slot, "[MinecraftVideo] Aucune vidéo en cours.");
             return;
         }
         if (g_sess.paused) {
-            dm_chat(slot, "[MinecraftVideo] Already paused.");
+            dm_chat(slot, "[MinecraftVideo] Déjà en pause.");
             return;
         }
         g_sess.paused = 1;
         g_sess.pause_start_ns = dm_now_ns();
-        dm_chat(slot, "[MinecraftVideo] Paused.");
+        dm_chat(slot, "[MinecraftVideo] En pause.");
     } else if (strcmp(sub, "resume") == 0 || strcmp(sub, "unpause") == 0) {
         if (!g_sess.active) {
-            dm_chat(slot, "[MinecraftVideo] No video is playing.");
+            dm_chat(slot, "[MinecraftVideo] Aucune vidéo en cours.");
             return;
         }
         if (!g_sess.paused) {
-            dm_chat(slot, "[MinecraftVideo] Not paused.");
+            dm_chat(slot, "[MinecraftVideo] La vidéo n'est pas en pause.");
             return;
         }
         int64_t now = dm_now_ns();
@@ -1023,31 +1088,31 @@ static void dm_handle_video_cmd(uint8_t slot, int32_t world,
         g_sess.paused_accum_ns += delta;
         g_sess.next_deadline_ns += delta;
         g_sess.paused = 0;
-        dm_chat(slot, "[MinecraftVideo] Resumed.");
+        dm_chat(slot, "[MinecraftVideo] Lecture reprise.");
     } else if (strcmp(sub, "seek") == 0) {
         if (!g_sess.active) {
-            dm_chat(slot, "[MinecraftVideo] No video is playing.");
+            dm_chat(slot, "[MinecraftVideo] Aucune vidéo en cours.");
             return;
         }
         if (argc < 3) {
-            dm_chat(slot, "Usage: /video seek <+s|-s|[hh:]mm:ss>");
+            dm_chat(slot, "Utilisation : /video seek <+s|-s|[hh:]mm:ss>");
             return;
         }
         double target = dm_parse_seek_target(argv[2], dm_current_pos_s());
         if (target < 0.0) {
-            dm_chat(slot, "Invalid seek target. Examples: +10, -30, 1:30, 01:02:03");
+            dm_chat(slot, "Temps invalide. Exemples : +10, -30, 1:30, 01:02:03");
             return;
         }
         char tbuf[32];
         dm_format_time(tbuf, sizeof(tbuf), target);
         if (dm_start_ffmpeg_at(target) != 0) {
-            dm_chat(slot, "[MinecraftVideo] Failed to seek.");
+            dm_chat(slot, "[MinecraftVideo] Déplacement impossible.");
             return;
         }
-        dm_chatf(slot, "[MinecraftVideo] Seeking to %s (instant C seek, LUT in RAM)...", tbuf);
+        dm_chatf(slot, "[MinecraftVideo] Déplacement à %s...", tbuf);
     } else if (strcmp(sub, "status") == 0) {
         if (!g_sess.active) {
-            dm_chat(slot, "[MinecraftVideo] No video is playing.");
+            dm_chat(slot, "[MinecraftVideo] Aucune vidéo en cours.");
             return;
         }
         char pos_str[32];
@@ -1056,12 +1121,12 @@ static void dm_handle_video_cmd(uint8_t slot, int32_t world,
         for (int s = 0; s < DAEMON_MAX_PLAYERS; s++) {
             if (g_sess.viewers_mask & (1ULL << s)) viewers++;
         }
-        dm_chatf(slot, "[MinecraftVideo] [C-Daemon] Source: %s%s",
-                 g_sess.source, g_sess.paused ? " [PAUSED]" : "");
-        dm_chatf(slot, "  Screen: %dx%d maps @ %d fps (%s) | Viewers: %d",
+        dm_chatf(slot, "[MinecraftVideo] [Daemon C] Source : %s%s",
+                 g_sess.source, g_sess.paused ? " [EN PAUSE]" : "");
+        dm_chatf(slot, "  Écran : %dx%d cartes @ %d fps (%s) | Spectateurs : %d",
                  g_sess.map_w, g_sess.map_h, g_sess.fps,
                  dm_render_name(g_sess.render_mode), viewers);
-        dm_chatf(slot, "  Position: %s | Frames: %lld | Conv: %.2f ms/frame | Dropped: %d",
+        dm_chatf(slot, "  Position : %s | Images : %lld | Conv. : %.2f ms/image | Perdues : %d",
                  pos_str, (long long)g_sess.frames_sent_total,
                  g_sess.last_conv_ms, g_sess.dropped_frames);
     } else {
@@ -1072,41 +1137,41 @@ static void dm_handle_video_cmd(uint8_t slot, int32_t world,
 static void dm_handle_vmc_cmd(uint8_t slot, int argc, char **argv) {
     int quiet = (slot == DAEMON_CONSOLE_SLOT);
     if (argc < 2) {
-        dm_chatf(slot, "[MinecraftVideo] [C-Daemon] Settings: %dx%d maps @ %d fps, render %s (wall %s)",
+        dm_chatf(slot, "[MinecraftVideo] [Daemon C] Réglages : %dx%d cartes @ %d fps, rendu %s (mur %s)",
                  g_cfg_w, g_cfg_h, g_cfg_fps, dm_render_name(g_cfg_render),
                  g_cfg_wall == WALL_LAN ? "lan 5x3" : "wan 4x2");
-        dm_chat(slot, "  /vmc size <w> <h> | /vmc fps <1-20> | /vmc render <normal|dither|strict|data> | /vmc data <wan|lan>");
+        dm_chat(slot, "  /vmc size <l> <h> | /vmc fps <1-20> | /vmc render <normal|dither|strict|data> | /vmc data <wan|lan>");
         return;
     }
     const char *sub = argv[1];
     if (strcmp(sub, "size") == 0) {
         if (argc < 4) {
-            if (!quiet) dm_chatf(slot, "[MinecraftVideo] Default size: %dx%d maps.", g_cfg_w, g_cfg_h);
+            if (!quiet) dm_chatf(slot, "[MinecraftVideo] Taille par défaut : %dx%d cartes.", g_cfg_w, g_cfg_h);
             return;
         }
         int w = atoi(argv[2]), h = atoi(argv[3]);
         if (w < 1 || w > DAEMON_MAX_DIM || h < 1 || h > DAEMON_MAX_DIM) {
-            if (!quiet) dm_chatf(slot, "[MinecraftVideo] Size must be between 1x1 and %dx%d.",
+            if (!quiet) dm_chatf(slot, "[MinecraftVideo] La taille doit être entre 1x1 et %dx%d.",
                      DAEMON_MAX_DIM, DAEMON_MAX_DIM);
             return;
         }
         g_cfg_w = w; g_cfg_h = h;
-        if (!quiet) dm_chatf(slot, "[MinecraftVideo] Default screen size set to %dx%d maps.", w, h);
+        if (!quiet) dm_chatf(slot, "[MinecraftVideo] Taille d'écran par défaut réglée à %dx%d cartes.", w, h);
     } else if (strcmp(sub, "fps") == 0) {
         if (argc < 3) {
-            if (!quiet) dm_chatf(slot, "[MinecraftVideo] Default fps: %d.", g_cfg_fps);
+            if (!quiet) dm_chatf(slot, "[MinecraftVideo] Fps par défaut : %d.", g_cfg_fps);
             return;
         }
         int fps = atoi(argv[2]);
         if (fps < 1 || fps > DAEMON_MAX_FPS) {
-            if (!quiet) dm_chatf(slot, "[MinecraftVideo] fps must be between 1 and %d.", DAEMON_MAX_FPS);
+            if (!quiet) dm_chatf(slot, "[MinecraftVideo] Les fps doivent être entre 1 et %d.", DAEMON_MAX_FPS);
             return;
         }
         g_cfg_fps = fps;
-        if (!quiet) dm_chatf(slot, "[MinecraftVideo] Default frame rate set to %d fps.", fps);
+        if (!quiet) dm_chatf(slot, "[MinecraftVideo] Images par seconde par défaut réglées à %d fps.", fps);
     } else if (strcmp(sub, "render") == 0 || strcmp(sub, "dither") == 0) {
         if (argc < 3) {
-            if (!quiet) dm_chatf(slot, "[MinecraftVideo] Render mode: %s.", dm_render_name(g_cfg_render));
+            if (!quiet) dm_chatf(slot, "[MinecraftVideo] Mode de rendu : %s.", dm_render_name(g_cfg_render));
             return;
         }
         const char *m = argv[2];
@@ -1115,24 +1180,71 @@ static void dm_handle_vmc_cmd(uint8_t slot, int argc, char **argv) {
         else if (strcmp(m, "strict") == 0) g_cfg_render = RENDER_STRICT;
         else if (strcmp(m, "data") == 0) g_cfg_render = RENDER_DATA;
         else {
-            if (!quiet) dm_chat(slot, "[MinecraftVideo] Render mode must be normal, dither, strict or data.");
+            if (!quiet) dm_chat(slot, "[MinecraftVideo] Le mode de rendu doit être normal, dither, strict ou data.");
             return;
         }
-        if (!quiet) dm_chatf(slot, "[MinecraftVideo] Render mode set to %s.", dm_render_name(g_cfg_render));
+        if (!quiet) dm_chatf(slot, "[MinecraftVideo] Mode de rendu réglé sur %s.", dm_render_name(g_cfg_render));
     } else if (strcmp(sub, "data") == 0) {
         if (argc < 3) {
-            if (!quiet) dm_chatf(slot, "[MinecraftVideo] Data wall: %s.", g_cfg_wall == WALL_LAN ? "lan (5x3)" : "wan (4x2)");
+            if (!quiet) dm_chatf(slot, "[MinecraftVideo] Mur data : %s.", g_cfg_wall == WALL_LAN ? "lan (5x3)" : "wan (4x2)");
             return;
         }
         if (strcmp(argv[2], "wan") == 0) g_cfg_wall = WALL_WAN;
         else if (strcmp(argv[2], "lan") == 0) g_cfg_wall = WALL_LAN;
         else {
-            if (!quiet) dm_chat(slot, "[MinecraftVideo] Data wall must be wan or lan.");
+            if (!quiet) dm_chat(slot, "[MinecraftVideo] Le mur data doit être wan ou lan.");
             return;
         }
-        if (!quiet) dm_chatf(slot, "[MinecraftVideo] Data wall set to %s.", g_cfg_wall == WALL_LAN ? "lan (5x3)" : "wan (4x2)");
+        if (!quiet) dm_chatf(slot, "[MinecraftVideo] Mur data réglé sur %s.", g_cfg_wall == WALL_LAN ? "lan (5x3)" : "wan (4x2)");
+    } else if (strcmp(sub, "patches") == 0) {
+        if (argc >= 3) g_cfg_patches = strcmp(argv[2], "off") != 0;
+        if (!quiet) dm_chatf(slot, "[MinecraftVideo] Patchs partiels des cartes : %s.", g_cfg_patches ? "on" : "off");
+    } else if (strcmp(sub, "qmin") == 0) {
+        // plancher de q du rendu data, pris en compte des la frame suivante
+        if (argc < 3) {
+            if (!quiet) dm_chatf(slot, "[MinecraftVideo] qmin data : %d.", vd_qmin);
+            return;
+        }
+        char *end = NULL;
+        long v = strtol(argv[2], &end, 10);
+        if (end == argv[2] || *end != '\0' || v < 0 || v > 255) {
+            if (!quiet) dm_chat(slot, "[MinecraftVideo] qmin doit être entre 0 et 255.");
+            return;
+        }
+        vd_qmin = (int)v;
+        if (!quiet) dm_chatf(slot, "[MinecraftVideo] qmin data réglé à %d.", vd_qmin);
+    } else if (strcmp(sub, "skip") == 0) {
+        // macroblocs inchanges du rendu data (mcmm --skip) : off, ou tolerance en % au-dela de
+        // l'erreur du codage. Pris en compte des la frame suivante ; repasser a on recode tout.
+        if (argc < 3) {
+            if (!quiet) {
+                if (vd_skip < 0) dm_chat(slot, "[MinecraftVideo] Saut data : off.");
+                else dm_chatf(slot, "[MinecraftVideo] Saut data : %d%%, rafraîchissement toutes les %d images.", vd_skip, vd_refresh);
+            }
+            return;
+        }
+        if (strcmp(argv[2], "off") == 0) {
+            vd_skip = -1;
+        } else {
+            char *end = NULL;
+            long v = strtol(argv[2], &end, 10);
+            if (end == argv[2] || *end != '\0' || v < 0 || v > 10000) {
+                if (!quiet) dm_chat(slot, "[MinecraftVideo] skip doit être off ou entre 0 et 10000.");
+                return;
+            }
+            if (vd_skip < 0) vd_have_prev = 0;   // les vd_prev sont perimes : une keyframe d'abord
+            vd_skip = (int)v;
+        }
+        if (argc >= 4) {
+            long r = strtol(argv[3], NULL, 10);
+            if (r >= 1 && r <= 100000) vd_refresh = (int)r;
+        }
+        if (!quiet) {
+            if (vd_skip < 0) dm_chat(slot, "[MinecraftVideo] Saut data désactivé.");
+            else dm_chatf(slot, "[MinecraftVideo] Saut data réglé à %d%%, rafraîchissement toutes les %d images.", vd_skip, vd_refresh);
+        }
     } else {
-        if (!quiet) dm_chat(slot, "[MinecraftVideo] Unknown /vmc subcommand.");
+        if (!quiet) dm_chat(slot, "[MinecraftVideo] Sous-commande /vmc inconnue.");
     }
 }
 

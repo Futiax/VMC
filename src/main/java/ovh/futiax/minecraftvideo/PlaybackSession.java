@@ -1,5 +1,8 @@
 package ovh.futiax.minecraftvideo;
 
+
+import ovh.futiax.minecraftvideo.pcm.PcmFeed;
+
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
@@ -69,7 +72,7 @@ public final class PlaybackSession {
     // source reste l'original, pour l'affichage.
     private volatile String playSource;
     private volatile java.util.function.Supplier<String> liveSource;    // null = video ordinaire
-    private volatile AudioPlayback liveAudio;   // canaux SVC persistants d'un direct
+    private volatile SessionAudio liveAudio;    // son persistant d'un direct (canaux SVC ou pcm)
     private final int requestedWidth;           // force au mur dataWall en rendu data
     private final int requestedHeight;
     private final boolean sizeForced;           // rendu data et une autre taille demandee
@@ -87,7 +90,7 @@ public final class PlaybackSession {
     private final Object lock = new Object();
     private McmmStream stream;        // garde par lock (segment courant)
     private VirtualScreen screen;     // garde par lock (toute la session)
-    private AudioPlayback audio;      // garde par lock (segment courant)
+    private SessionAudio audio;       // garde par lock (segment courant)
     private SubtitleStream subtitles; // garde par lock (segment courant)
     private volatile Thread playbackThread;
 
@@ -224,8 +227,8 @@ public final class PlaybackSession {
     // Demarre la lecture sur un thread daemon pour ces viewers initiaux (snapshot pris sur le main).
     public void start(Collection<? extends Player> initialViewers) {
         if (sizeForced) {
-            messageInitiator("Data mode: the screen is always " + dataWall.width() + "x"
-                    + dataWall.height() + " maps (" + dataWall.configName() + " wall, /vmc data).");
+            messageInitiator(Lang.t("Mode data : l'écran fait toujours ", "Data mode: the screen is always ") + dataWall.width() + "x"
+                    + dataWall.height() + Lang.t(" cartes (mur ", " maps (wall ") + dataWall.configName() + ", /vmc data).");
         }
         List<Player> viewers = List.copyOf(initialViewers);
         Thread thread = new Thread(() -> run(viewers), "MinecraftVideo-Playback");
@@ -354,7 +357,7 @@ public final class PlaybackSession {
         if (stopped.get() || !paused.compareAndSet(false, true)) {
             return false;
         }
-        AudioPlayback a;
+        SessionAudio a;
         synchronized (lock) {
             a = audio;
         }
@@ -372,7 +375,7 @@ public final class PlaybackSession {
         synchronized (pauseLock) {
             pauseLock.notifyAll();
         }
-        AudioPlayback a;
+        SessionAudio a;
         synchronized (lock) {
             a = audio;
         }
@@ -491,7 +494,7 @@ public final class PlaybackSession {
     // audio en retard apres chaque seek. Borne par audio-start-delay-ms et relache tot des que
     // la source se revele sans (ou sans plus) audio (eof), pour qu'une video muette ne bloque
     // jamais le seek. Reactif au stop/seek ; la pause rallonge l'attente comme pour le gel.
-    private void awaitAudioPrimed(AudioPlayback ap) {
+    private void awaitAudioPrimed(SessionAudio ap) {
         if (ap == null) {
             return;
         }
@@ -514,7 +517,7 @@ public final class PlaybackSession {
         long frames = framesSent;
         int fps = streamFps;
         if (playStartNanos == 0 || fps == 0) {
-            return new String[] { "Starting up (loading palette / building the color table)..." };
+            return new String[] { Lang.t("Démarrage (chargement de la palette et de la table des couleurs)...", "Starting (loading the palette and the color table)...") };
         }
 
         long now = System.nanoTime();
@@ -526,21 +529,21 @@ public final class PlaybackSession {
         VirtualScreen scr = screen;
         int dropped = scr != null ? scr.getDroppedFrames() : 0;
         String network = dropped == 0
-                ? "all frames delivered"
-                : dropped + " frame(s) dropped on saturated connections"
-                        + " — lower fps/size if this keeps climbing";
+                ? Lang.t("toutes les images livrées", "all frames delivered")
+                : dropped + Lang.t(" image(s) perdue(s) sur des connexions saturées", " frame(s) lost on saturated connections")
+                        + Lang.t(" (baisse les fps ou la taille si ça continue de monter)", " (lower the fps or the size if it keeps rising)");
 
         List<String> lines = new java.util.ArrayList<>(List.of(
-            "Source: " + shortSource() + (paused.get() ? "  [PAUSED]" : ""),
+            "Source : " + shortSource() + (paused.get() ? Lang.t("  [EN PAUSE]", "  [PAUSED]") : ""),
             // le rendu est affiche parce qu'il se paie sur le decodage mcmm : oublier le dither
             // allume, c'est chercher une regression de perf dans le mauvais processus
-            "Screen: " + screenW + "x" + screenH + " maps @ " + fps + " fps, audio "
-                    + audioSettings.mode().configName()
-                    + (renderMode != RenderMode.NORMAL ? ", render " + renderMode.configName() : ""),
-            "Position: " + formatTimestamp(getPositionMillis())
-                    + String.format(" — %d frames this segment, %.1f effective fps", frames, effFps)));
+            Lang.t("Écran : ", "Screen: ") + screenW + "x" + screenH + Lang.t(" cartes @ ", " maps @ ") + fps + " fps, audio "
+                    + audioSettings.describe()
+                    + (renderMode != RenderMode.NORMAL ? Lang.t(", rendu ", ", render ") + renderMode.configName() : ""),
+            "Position : " + formatTimestamp(getPositionMillis())
+                    + String.format(Lang.t(" (%d images sur ce segment, %.1f fps réels)", " (%d frames in this segment, %.1f real fps)"), frames, effFps)));
         lines.addAll(List.of(timings.describe(1_000_000_000L / fps)));
-        lines.add("Network: " + network);
+        lines.add(Lang.t("Réseau : ", "Network: ") + network);
         return lines.toArray(new String[0]);
     }
 
@@ -568,7 +571,7 @@ public final class PlaybackSession {
             // passe tel quel. Bloquant, avorte si la session est stoppee entre temps.
             MediaCache cache = plugin.getMediaCache();
             if (cache.isCacheable(source)) {
-                messageInitiator("Downloading " + shortSource() + " ...");
+                messageInitiator(Lang.t("Téléchargement de ", "Downloading ") + shortSource() + " ...");
             }
             try {
                 this.playSource = cache.acquire(source, stopped::get);
@@ -577,9 +580,9 @@ public final class PlaybackSession {
                     // Le detail ne part QUE dans le log serveur ; le joueur recoit un message
                     // generique, sinon le statut HTTP / le resultat de connexion servirait
                     // d'oracle pour scanner le reseau interne.
-                    plugin.getLogger().warning("Source unavailable (" + source + "): "
+                    plugin.getLogger().warning("Source indisponible (" + source + "): "
                             + e.getMessage());
-                    messageInitiator("Could not load the source (see server log for details).");
+                    messageInitiator(Lang.t("Impossible de charger la source (détails dans le log du serveur).", "Could not load the source (details in the server log)."));
                 }
                 return; // le finally tourne quand meme : stop() + release du cache
             }
@@ -595,9 +598,9 @@ public final class PlaybackSession {
                     this.playSource = clip.toString();
                 } catch (IOException e) {
                     if (!stopped.get()) {
-                        plugin.getLogger().warning("Could not prepare the image (" + source
+                        plugin.getLogger().warning(Lang.t("Impossible de préparer l'image (", "Could not prepare the image (") + source
                                 + "): " + e.getMessage());
-                        messageInitiator("Could not read that image.");
+                        messageInitiator(Lang.t("Impossible de lire cette image.", "Could not read this image."));
                     }
                     return;
                 }
@@ -613,17 +616,17 @@ public final class PlaybackSession {
                         if (framesSent == 0) {
                             // mcmm a sorti son header mais aucune image : se garer la
                             // laisserait un ecran VIDE et le slot de session pris, sans un mot.
-                            plugin.getLogger().warning("No frame produced for image "
+                            plugin.getLogger().warning(Lang.t("Aucune image produite pour ", "No image produced for ")
                                     + source);
                             // en strict, la cause la plus probable est le plafond de mcmm
                             // (8192 px de cote, ou une image trop allongee) : le dire au joueur,
                             // sinon rien ne lui souffle que le rendu normal passerait
                             messageInitiator(renderMode == RenderMode.STRICT
-                                    ? "Could not display that image in strict render mode"
-                                            + " (over 8192 px per side, or too elongated for"
-                                            + " this screen). /vmc render normal"
-                                            + " would scale it."
-                                    : "Could not display that image.");
+                                    ? Lang.t("Impossible d'afficher cette image en rendu strict", "Cannot show this image in strict rendering")
+                                            + Lang.t(" (plus de 8192 px de côté, ou trop allongée pour", " (more than 8192 px per side, or too elongated for")
+                                            + Lang.t(" cet écran). /vmc render normal", " this screen). /vmc render normal")
+                                            + Lang.t(" la redimensionnerait.", " would resize it.")
+                                    : Lang.t("Impossible d'afficher cette image.", "Cannot show this image."));
                             break;  // le finally stop() libere l'ecran et le slot
                         }
                         // L'image est envoyee, mcmm a fini : on garde la session (donc l'ecran
@@ -646,15 +649,15 @@ public final class PlaybackSession {
                 offsetMillis = next;
             }
             if (!stopped.get() && liveSource == null && !still) {
-                messageInitiator("Video finished.");
+                messageInitiator(Lang.t("Vidéo terminée.", "Video finished."));
             }
         } catch (IOException e) {
             if (!stopped.get()) {
-                plugin.getLogger().warning("Playback failed: " + e.getMessage());
-                messageInitiator("Video playback failed: " + e.getMessage());
+                plugin.getLogger().warning(Lang.t("Lecture échouée : ", "Playback failed: ") + e.getMessage());
+                messageInitiator(Lang.t("La lecture de la vidéo a échoué : ", "Video playback failed: ") + e.getMessage());
             }
         } catch (Throwable t) {
-            plugin.getLogger().severe("Unexpected playback error: " + t);
+            plugin.getLogger().severe(Lang.t("Erreur de lecture inattendue : ", "Unexpected playback error: ") + t);
             t.printStackTrace();
         } finally {
             stop(); // arret auto en EOF ou sur erreur, idempotent
@@ -707,7 +710,12 @@ public final class PlaybackSession {
         // comme ca un stop()/seekTo() concurrent peut tuer mcmm et nous debloquer.
         McmmStream newStream = new McmmStream(plugin.getLogger(), plugin.getTools(),
                 mcmmPath, palettePath, playSource,
-                requestedWidth, requestedHeight, requestedFps, offsetMillis, renderMode);
+                requestedWidth, requestedHeight, requestedFps, offsetMillis, renderMode,
+                plugin.getConfig().getInt("data-qmin", 32),
+                plugin.getConfig().getString("ffmpeg-hwaccel", "none"),
+                McmmDaemon.ompPolicy(plugin.getConfig()),
+                McmmDaemon.dataSkip(plugin.getConfig()),
+                plugin.getConfig().getInt("data-refresh-frames", 40));
         synchronized (lock) {
             if (stopped.get()) {
                 newStream.close();
@@ -720,7 +728,10 @@ public final class PlaybackSession {
         // (sur une URL les deux se connectent en meme temps). Il nous appartient jusqu'a
         // l'attache. Le decodage demarre av-sync-delay-ms apres l'offset video pour couvrir
         // le buffering audio du client (modele de sync en tete de classe).
-        AudioStream preStream = prewarmAudio(offsetMillis + audioSettings.audioSkipMillis());
+        // Moteur pcm : meme principe, c'est le decodage + l'analyse (PcmFeed) qui pre-chauffe.
+        long audioOffset = offsetMillis + audioSettings.audioSkipMillis();
+        AudioStream preStream = audioSettings.backend() == AudioBackend.SVC ? prewarmAudio(audioOffset) : null;
+        PcmFeed preFeed = audioSettings.backend() == AudioBackend.PCM ? prewarmPcm(audioOffset) : null;
         boolean audioAttached = false;
 
         try {
@@ -737,6 +748,7 @@ public final class PlaybackSession {
                         renderMode == RenderMode.DATA ? dataWall.distance()
                                 : VirtualScreen.viewDistance(newStream.getMapWidth(),
                                         newStream.getMapHeight()));
+                scr.setPatches(plugin.getConfig().getBoolean("map-patches", true));
                 synchronized (lock) {
                     if (stopped.get()) {
                         return -1; // stop() a deja ferme le stream
@@ -753,7 +765,7 @@ public final class PlaybackSession {
                 }
                 if (scr.getWidth() != newStream.getMapWidth()
                         || scr.getHeight() != newStream.getMapHeight()) {
-                    throw new IOException("stream header dimensions changed across a seek ("
+                    throw new IOException(Lang.t("les dimensions du flux ont changé après un déplacement (", "the stream dimensions changed after a seek (")
                             + scr.getWidth() + "x" + scr.getHeight() + " -> "
                             + newStream.getMapWidth() + "x" + newStream.getMapHeight() + ")");
                 }
@@ -762,18 +774,30 @@ public final class PlaybackSession {
             // On attache l'audio pre-chauffe a des canaux SVC ancres sur l'ecran. Il reste muet
             // (pas de begin()) jusqu'a ce que la boucle de frames commence a cadencer, apres
             // la phase de gel de la premiere image.
-            AudioPlayback ap = null;
+            SessionAudio ap = null;
             if (preStream != null) {
                 // En direct, les canaux SVC survivent aux tranches : on ne fait que leur passer
                 // le flux suivant. Recreer un canal par tranche s'ENTEND (coupure nette au
                 // raccord) et fait defiler le log du client.
-                AudioPlayback live = liveAudio;
-                if (live != null && live.handOff(preStream)) {
+                if (liveAudio instanceof AudioPlayback live && live.handOff(preStream)) {
                     ap = live;
                     audioAttached = true;   // le playback possede desormais preStream
                 } else {
                     ap = attachAudio(preStream, scr);
                     audioAttached = ap != null; // attachAudio a ferme preStream en cas d'echec
+                    if (ap != null && liveSource != null) {
+                        ap.setContinuous(true);
+                        liveAudio = ap;
+                    }
+                }
+            } else if (preFeed != null) {
+                // pcm : meme relais en direct, l'horloge du son repart a chaque tranche
+                if (liveAudio instanceof PcmPlayback live && live.handOff(preFeed)) {
+                    ap = live;
+                    audioAttached = true;
+                } else {
+                    ap = attachPcm(preFeed, scr);
+                    audioAttached = ap != null; // attachPcm a ferme preFeed en cas d'echec
                     if (ap != null && liveSource != null) {
                         ap.setContinuous(true);
                         liveAudio = ap;
@@ -933,6 +957,9 @@ public final class PlaybackSession {
             if (preStream != null && !audioAttached) {
                 preStream.close();
             }
+            if (preFeed != null && !audioAttached) {
+                preFeed.close();
+            }
         }
 
         long pending = pendingSeekMillis.getAndSet(-1);
@@ -948,9 +975,9 @@ public final class PlaybackSession {
                     renderMode.configName(), dataWall.configName(), screenW, screenH, streamFps);
             try {
                 timings.startWriting(file, meta);
-                plugin.getLogger().info("Debug timings: writing " + file);
+                plugin.getLogger().info(Lang.t("Mesures de debug : écriture de ", "Debug timings: writing ") + file);
             } catch (IOException e) {
-                plugin.getLogger().warning("Debug timings: cannot write " + file + " (" + e + "), turning them off.");
+                plugin.getLogger().warning(Lang.t("Mesures de debug : impossible d'écrire ", "Debug timings: cannot write ") + file + " (" + e + Lang.t("), désactivation.", "), disabling."));
                 plugin.setDebugTimings(false);
             }
         } else if (!plugin.isDebugTimings()) {
@@ -986,10 +1013,47 @@ public final class PlaybackSession {
             return new AudioStream(plugin.getLogger(), audioSettings.ffmpegPath(), playSource,
                     audioSettings.mode().decodeChannels(), offsetMillis, srcChannels);
         } catch (Exception e) {
-            plugin.getLogger().warning("Audio unavailable (ffmpeg failed to start): "
+            plugin.getLogger().warning(Lang.t("Son indisponible (ffmpeg n'a pas démarré) : ", "Sound unavailable (ffmpeg did not start): ")
                     + e.getMessage());
             return null;
         }
+    }
+
+    // Moteur pcm : lance le decodage + l'analyse de ce segment (sans mod, cf PcmPlayback). null si
+    // l'audio est coupe ou que ffmpeg ne demarre pas (la lecture continue en silence).
+    private PcmFeed prewarmPcm(long offsetMillis) {
+        if (!audioSettings.enabled() || anchor.getWorld() == null) {
+            return null;
+        }
+        try {
+            double gain = audioSettings.pcmGain();
+            return new PcmFeed(audioSettings.ffmpegPath(), playSource, offsetMillis,
+                    audioSettings.pcmVoices(), () -> gain, PcmPlayback.CAPACITY);
+        } catch (IOException e) {
+            plugin.getLogger().warning(Lang.t("Son pcm indisponible (ffmpeg n'a pas démarré) : ", "pcm sound unavailable (ffmpeg did not start): ")
+                    + e.getMessage());
+            return null;
+        }
+    }
+
+    // Branche le flux pcm sur l'ecran : son au centre, entendu par ses viewers. En cas d'echec le
+    // flux est ferme ICI et on rend null.
+    private SessionAudio attachPcm(PcmFeed feed, VirtualScreen forScreen) {
+        World world = anchor.getWorld();
+        if (world == null) {
+            feed.close();
+            return null;
+        }
+        PcmPlayback playback = new PcmPlayback(plugin, feed, world, forScreen.getCenter(),
+                forScreen::getViewers);
+        synchronized (lock) {
+            if (stopped.get()) {
+                playback.stop();        // perdu la course contre stop()
+                return null;
+            }
+            audio = playback;
+        }
+        return playback;
     }
 
     // Monte les canaux SVC pour le stream pre-chauffe, ancres autour de l'ecran selon le mode
@@ -1026,7 +1090,7 @@ public final class PlaybackSession {
             }
             return playback;
         } catch (Exception e) {
-            plugin.getLogger().warning("Audio playback unavailable: " + e.getMessage());
+            plugin.getLogger().warning(Lang.t("Lecture du son indisponible : ", "Sound playback unavailable: ") + e.getMessage());
             preStream.close();
             return null;
         }
@@ -1052,7 +1116,7 @@ public final class PlaybackSession {
                 started = new SubtitleStream(plugin.getLogger(),
                         audioSettings.ffmpegPath(), playSource, track, offsetMillis);
             } catch (Exception e) {
-                plugin.getLogger().warning("Subtitles unavailable (ffmpeg failed to start): "
+                plugin.getLogger().warning(Lang.t("Sous-titres indisponibles (ffmpeg n'a pas démarré) : ", "Subtitles unavailable (ffmpeg did not start): ")
                         + e.getMessage());
             }
         }
@@ -1158,7 +1222,7 @@ public final class PlaybackSession {
             return; // impossible de planifier une tache pendant le disable
         }
         try {
-            plugin.getServer().getScheduler().runTask(plugin.host(), () -> {
+            plugin.getServer().getScheduler().runTask(plugin, () -> {
                 Player player = plugin.getServer().getPlayer(initiatorId);
                 if (player != null) {
                     player.sendMessage("[MinecraftVideo] " + message);

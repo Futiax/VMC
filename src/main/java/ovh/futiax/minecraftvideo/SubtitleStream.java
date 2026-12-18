@@ -1,5 +1,6 @@
 package ovh.futiax.minecraftvideo;
 
+
 import java.io.BufferedReader;
 import java.io.Closeable;
 import java.io.IOException;
@@ -216,7 +217,7 @@ public final class SubtitleStream implements Closeable {
             drain.start();
             if (!process.waitFor(20, TimeUnit.SECONDS)) {
                 process.destroyForcibly();
-                logger.warning("ffprobe timed out listing subtitle tracks of '" + source + "'.");
+                logger.warning(Lang.t("ffprobe a mis trop de temps à lister les sous-titres de '", "ffprobe took too long to list the subtitles of '") + source + "'.");
                 return null;
             }
             drain.join(1000); // le pipe est en EOF une fois le process sorti, on finit de lire
@@ -246,7 +247,7 @@ public final class SubtitleStream implements Closeable {
             }
             return null; // sondage interrompu = echec, pas "pas de pistes"
         } catch (IOException e) {
-            logger.warning("ffprobe (" + ffprobePath + ") could not list subtitles of '"
+            logger.warning("ffprobe (" + ffprobePath + Lang.t(") n'a pas pu lister les sous-titres de '", ") could not list the subtitles of '")
                     + source + "' (" + e.getMessage() + ").");
             return null;
         }

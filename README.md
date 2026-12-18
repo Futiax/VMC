@@ -1,80 +1,63 @@
-# MCDATA
+# VMC
 
-Universal map-data channel for Minecraft (Paper 26.3+): the server pushes arbitrary data to
-clients through **map packets only** — nothing is written to the world — and the resource pack's
-**shaders read it back** from a fixed corner of the screen.
+Vidéos, photos et directs sur des **écrans de cartes virtuels** dans Minecraft (Paper 26.3+),
+avec le son. Tout passe par des paquets : faux ids d'entités et de cartes, rien n'est écrit dans le
+monde (le seul fichier écrit est le cache des sources distantes).
 
-This plugin is the shared infrastructure. On top of it, **POCs** plug in their own payload and
-post-effect:
+- Images : le binaire natif `mcmm` (C, embarqué dans le jar) décode avec ffmpeg et convertit
+  chaque image en couleurs de carte ; le plugin envoie les cartes qui ont changé.
+- Son : par défaut **sans mod** (`audio-backend: pcm`). Une FFT côté serveur choisit à chaque tick
+  des grains du resource pack (16 sinusoïdes, 6 bandes de bruit), rejoués par des paquets de son
+  vanilla au centre de l'écran. Le son est mono, de qualité « vocodeur ». Pour un vrai son stéréo ou
+  surround, utilise [Simple Voice Chat](https://modrinth.com/plugin/simple-voice-chat) (serveur +
+  clients) et tape `/vmc sound svc`.
+- Rendus : `normal`, `dither`, `strict` (un pixel source = un pixel de carte) et `data`. Le rendu
+  `data` envoie un mur de données qu'un post-effect du pack décode en image plein écran (JPEG de
+  base, murs WAN 4×2 ou LAN 5×3).
 
-| POC | Command | What it does |
-|-----|---------|--------------|
-| `probe` | `/mcdata probe on` | Channel test: counter + camera angles displayed bottom-left |
-| `video` | `/mcdata video play <url> [normal\|data] [wan\|lan]` | Virtual screen. **data mode** places 3 light cushions in front of the screen at the right distance so players know where to stand |
+Le plugin [MCDATA](https://github.com/Futiax/MCDATA) (canal de données par les cartes, POCs, DOOM)
+est séparé. S'il est installé à côté, il s'appuie sur VMC pour `/mcdata video` et `/mcdata pcm`.
+Chaque plugin pousse son propre resource pack, et le client garde les deux. Les deux packs
+contiennent le **même** `core/text.vsh` et `core/text.fsh`, qu'il faut garder identiques.
 
-## How it works
+## Prérequis
 
-```
-server ──map packets──▶ client ──core shader (text.vsh/fsh)──▶ beacon in bottom-left corner
-                                                            ──post-effect shader──▶ reads pixels
-```
+- **Serveur** : Paper 26.3 (ou compatible) et Java 21+
+- Le plugin [**PacketEvents**](https://modrinth.com/plugin/packetevents) (>= 2.13.0)
+- ffmpeg et yt-dlp : pris dans le PATH, sinon téléchargés au premier démarrage dans `plugins/VMC/bin`
+- Optionnel : Simple Voice Chat, pour `/vmc sound svc`
+- Les joueurs doivent accepter le resource pack. Par défaut il est téléchargé depuis sa release
+  GitHub `pack-<id>` ; avec `resource-pack-selfhost: true`, le plugin le sert lui-même sur le port 8099.
 
-1. **Beacon** — 4 invisible glow item frames around the player's eyes, each holding the same
-   128×128 map. The core shader `text.vsh` recognizes the beacon by its 4-texel signature and
-   moves it to the bottom-left of the screen; `text.fsh` copies it pixel-perfect + the
-   `ModelViewMat` (camera rotation).
-2. **Encoding** — each texel carries one nibble (4 bits) from 16 fixed vanilla map colors.
-   Layout: texels 0-3 = signature, 4-27 = header (counter, yaw, pitch), 28+ = payload.
-3. **Post-effect** — pushed per-player via vanilla `/posteffect` (26.3+). The shader reads the
-   beacon pixels at fixed positions and renders whatever the POC wants.
-
-## Hosted plugins (original commands kept)
-
-MCDATA also hosts the former standalone plugins, with their own commands and permissions:
-
-| Module | Commands | Permission |
-|--------|----------|------------|
-| VMC (`ovh.futiax.minecraftvideo`) | `/video play\|queue\|skip\|seek\|subs\|stop\|pause\|resume\|status`, `/vmc`, `/photo`, `/stream` | `minecraftvideo.use` |
-| DOOMMC (`ovh.futiax.doommc`) | `/doom [on\|off\|coop\|arena\|join\|leave]`, `/doomprobe` | `doommc.use` |
-
-Everything shares one config (`plugins/MCDATA/config.yml`) and **one resource pack** (`pack/`:
-MCDATA core shaders + VMC post effects + DOOMMC post effects and textures).
-
-## Requirements
-
-- **Server**: Paper 26.3 (or compatible) & Java 21
-- [**PacketEvents**](https://modrinth.com/plugin/packetevents) plugin (>= 2.11.2)
-- Optional: [Simple Voice Chat](https://modrinth.com/plugin/simple-voice-chat) for video audio
-- `/doom`: the Freedoom WAD the pack was generated from (`wad:` in config.yml, package `freedoom`)
-- Players must accept the resource pack (downloaded from its GitHub release `pack-<id>` by default, or self-hosted with `resource-pack-selfhost: true`)
-
-## Commands
+## Commandes (permission `minecraftvideo.use`)
 
 ```
-/mcdata list                                              — list registered POCs
-/mcdata <poc> on|off [player]                             — start/stop a POC
-/mcdata video play <url> [normal|data] [wan|lan] [player] — play a video (decoded live by mcmm)
-/mcdata video stop [player]                               — stop the video
-/mcdata stop [player]                                     — stop all POCs for a player
+/video play <url|fichier> [l] [h] [fps] [at <x> <y> <z> [yaw]]   : lire une vidéo (YouTube et 1000+ sites via yt-dlp)
+/video queue add|list|remove <n>|clear, /video skip              : file d'attente
+/video seek <+s|-s|[hh:]mm:ss>, pause, resume, stop, status      : contrôle de la lecture
+/video subs list|<n>|off                                         : sous-titres texte de la source
+/video watch [on|off] [joueur]                                   : caméra fixée face à l'écran
+/photo <url|fichier> [l] [h], /photo stop                        : image fixe
+/stream <url>, delay <s>, stop, status                           : direct (Twitch, YouTube live, HLS)
+/seat [all|joueur], /seat off                                    : spectateurs assis devant l'écran
+/slots [n], /slots private add|remove <joueur>                   : limite de joueurs à chaud, places réservées
+/vmc                                                             : réglages (size, fps, sound, audio, avsync, render, data, sub, debug...)
+/vmc sound <pcm|svc>                                             : moteur du son
+/vmc explain                                                     : schéma des commandes ; un clic montre les flux, puis le code
+/vmc lang <en|fr>                                                : langue des messages
 ```
 
-The `video` POC spawns the native `mcmm` binary (bundled in the jar, auto-extracted) as a
-subprocess, reads its stream frames and pushes them to the virtual screen. In `data` mode it
-also places **3 light cushions** in front of the screen at the optimal reading distance.
-
-## Adding a POC
-
-Implement `ovh.futiax.mcdata.poc.Poc`, register it in `McData.onEnable()`, and add a post-effect
-JSON + fragment shader in `pack/`. The beacon channel is already running — just feed it payload.
-
-## Build
+## Compilation
 
 ```bash
-./build.sh        # bump version, build pack.zip, compile with Maven
-make server       # copy the jar into server/plugins/
-make engine       # rebuild the Doom engine (native/) into the jar
-make level        # regenerate E1M1 pack data from the Freedoom WAD
-make natives      # rebuild mcmm from src/main/resources/natives/mcmm.c
+./build.sh        # augmente la version, construit pack.zip, compile avec Maven
+make server       # copie le jar dans server/plugins/
+make natives      # recompile mcmm depuis src/main/resources/natives/mcmm.c
+tools/pcm/sim.sh <source>   # simulateur hors jeu du son pcm (sim.wav / ref.wav)
+python3 tools/pcm/gen_grains.py --install   # régénère les grains du son pcm dans le pack
 ```
 
-Licensed under the GPL v3.
+MCDATA se compile contre ce dépôt : son `./build.sh` fait un `mvn install` de VMC, et sa CI fait de
+même avec la branche `main`.
+
+Sous licence GPL v3.

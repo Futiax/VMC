@@ -1,5 +1,6 @@
 package ovh.futiax.minecraftvideo;
 
+
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -28,7 +29,7 @@ public final class PhotoCommand implements CommandExecutor, TabCompleter {
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (args.length == 0) {
-            sender.sendMessage("[MinecraftVideo] /" + label + " <url-or-path> [w] [h] | stop");
+            sender.sendMessage("[MinecraftVideo] /" + label + Lang.t(" <url-ou-chemin> [l] [h] | stop", " <url-or-path> [w] [h] | stop"));
             return true;
         }
         if (args[0].equalsIgnoreCase("stop")) {
@@ -45,20 +46,20 @@ public final class PhotoCommand implements CommandExecutor, TabCompleter {
                 active.stop();
             }
             sender.sendMessage(active != null || dropped > 0
-                    ? "[MinecraftVideo] Stopped."
-                            + (dropped > 0 ? " Queue cleared (" + dropped + " item(s))." : "")
-                    : "[MinecraftVideo] Nothing is displayed.");
+                    ? Lang.t("[MinecraftVideo] Arrêté.", "[MinecraftVideo] Stopped.")
+                            + (dropped > 0 ? Lang.t(" File vidée (", " Queue cleared (") + dropped + Lang.t(" élément(s)).", " item(s)).") : "")
+                    : Lang.t("[MinecraftVideo] Rien n'est affiché.", "[MinecraftVideo] Nothing is shown."));
             return true;
         }
         if (!(sender instanceof Player player)) {
-            sender.sendMessage("[MinecraftVideo] Only a player can display a photo"
-                    + " (the screen is placed in front of you).");
+            sender.sendMessage(Lang.t("[MinecraftVideo] Seul un joueur peut afficher une photo", "[MinecraftVideo] Only a player can show a photo")
+                    + Lang.t(" (l'écran se pose devant toi).", " (the screen is placed in front of you)."));
             return true;
         }
         String busy = plugin.busyReason();
         if (busy != null) {
-            sender.sendMessage("[MinecraftVideo] Cannot display: " + busy
-                    + ". Use /" + label + " stop first.");
+            sender.sendMessage(Lang.t("[MinecraftVideo] Impossible d'afficher : ", "[MinecraftVideo] Cannot show: ") + busy
+                    + ". Utilise /" + label + Lang.t(" stop d'abord.", " stop first."));
             return true;
         }
 
@@ -75,23 +76,23 @@ public final class PhotoCommand implements CommandExecutor, TabCompleter {
                 height = Integer.parseInt(args[2]);
             }
         } catch (NumberFormatException e) {
-            sender.sendMessage("[MinecraftVideo] [w] and [h] must be whole numbers.");
+            sender.sendMessage(Lang.t("[MinecraftVideo] [l] et [h] doivent être des nombres entiers.", "[MinecraftVideo] [w] and [h] must be whole numbers."));
             return true;
         }
         // en rendu data la taille est forcee au mur data (PlaybackSession) : pas de refus inutile
         if (RenderMode.fromConfig(plugin.getConfig()) != RenderMode.DATA
                 && (width < 1 || width > VideoCommand.MAX_DIMENSION
                         || height < 1 || height > VideoCommand.MAX_DIMENSION)) {
-            sender.sendMessage("[MinecraftVideo] Screen size must be between 1x1 and "
-                    + VideoCommand.MAX_DIMENSION + "x" + VideoCommand.MAX_DIMENSION + " maps.");
+            sender.sendMessage(Lang.t("[MinecraftVideo] La taille de l'écran doit être entre 1x1 et ", "[MinecraftVideo] The screen size must be between 1x1 and ")
+                    + VideoCommand.MAX_DIMENSION + "x" + VideoCommand.MAX_DIMENSION + Lang.t(" cartes.", " maps."));
             return true;
         }
 
         String mcmmPath = plugin.resolveMcmmPath();
         String palettePath = plugin.resolvePalettePath();
         if (mcmmPath == null || palettePath == null) {
-            sender.sendMessage("[MinecraftVideo] mcmm or the palette is unavailable"
-                    + " (see the server log).");
+            sender.sendMessage(Lang.t("[MinecraftVideo] mcmm ou la palette est indisponible", "[MinecraftVideo] mcmm or the palette is unavailable")
+                    + Lang.t(" (voir le log du serveur).", " (see the server log)."));
             return true;
         }
 
@@ -102,13 +103,13 @@ public final class PhotoCommand implements CommandExecutor, TabCompleter {
                 mcmmPath, palettePath, source, width, height);
         if (!plugin.trySetActiveSession(session)) {
             plugin.getMediaCache().release(source);
-            sender.sendMessage("[MinecraftVideo] Something is already playing.");
+            sender.sendMessage(Lang.t("[MinecraftVideo] Une lecture est déjà en cours.", "[MinecraftVideo] A playback is already running."));
             return true;
         }
         session.start(plugin.getServer().getOnlinePlayers());
-        sender.sendMessage("[MinecraftVideo] Displaying " + PlaylistManager.shorten(source)
-                + " on a " + session.getScreenWidth() + "x" + session.getScreenHeight()
-                + " screen...");
+        sender.sendMessage(Lang.t("[MinecraftVideo] Affichage de ", "[MinecraftVideo] Showing ") + PlaylistManager.shorten(source)
+                + Lang.t(" sur un écran de ", " on a screen of ") + session.getScreenWidth() + "x" + session.getScreenHeight()
+                + Lang.t(" cartes...", " maps..."));
         return true;
     }
 

@@ -1,5 +1,6 @@
 package ovh.futiax.minecraftvideo;
 
+
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitTask;
@@ -98,7 +99,7 @@ public final class LiveStream {
         ffmpeg = new ProcessBuilder(cmd).start();
         drainStderr();
         watcher = plugin.getServer().getScheduler()
-                .runTaskTimer(plugin.host(), this::poll, WATCH_TICKS, WATCH_TICKS);
+                .runTaskTimer(plugin, this::poll, WATCH_TICKS, WATCH_TICKS);
     }
 
     // Main thread, une fois par seconde. Le dossier contient une poignee de fichiers, donc le
@@ -108,9 +109,9 @@ public final class LiveStream {
             return;
         }
         if (!ffmpeg.isAlive()) {
-            plugin.getLogger().warning("Le decoupage du direct s'est arrete (ffmpeg exit "
+            plugin.getLogger().warning(Lang.t("Le decoupage du direct s'est arrete (ffmpeg exit ", "Live slicing stopped (ffmpeg exit ")
                     + ffmpeg.exitValue() + ")");
-            plugin.stopLiveStream("le flux s'est interrompu");
+            plugin.stopLiveStream(Lang.t("le flux s'est interrompu", "the stream was interrupted"));
             return;
         }
         List<Path> segments = listSegments();
@@ -136,8 +137,8 @@ public final class LiveStream {
             dropped++;
         }
         if (dropped > 0) {
-            plugin.getLogger().info("Direct en retard : " + dropped
-                    + " tranche(s) sautee(s) pour se recaler.");
+            plugin.getLogger().info(Lang.t("Direct en retard : ", "Live stream behind: ") + dropped
+                    + Lang.t(" tranche(s) sautee(s) pour se recaler.", " slice(s) skipped to catch up."));
         }
     }
 
@@ -163,8 +164,8 @@ public final class LiveStream {
         String mcmmPath = plugin.resolveMcmmPath();
         String palettePath = plugin.resolvePalettePath();
         if (mcmmPath == null || palettePath == null) {
-            plugin.getLogger().warning("Direct impossible : mcmm ou palette introuvable.");
-            plugin.stopLiveStream("mcmm ou palette introuvable");
+            plugin.getLogger().warning(Lang.t("Direct impossible : mcmm ou palette introuvable.", "Live unavailable: mcmm or palette not found."));
+            plugin.stopLiveStream(Lang.t("mcmm ou palette introuvable", "mcmm or palette not found"));
             return;
         }
         String slice = ready.pollFirst();
@@ -264,9 +265,9 @@ public final class LiveStream {
     // etat du direct pour /stream status
     public List<String> describe() {
         List<String> lines = new ArrayList<>();
-        lines.add("Direct: " + PlaylistManager.shorten(source));
-        lines.add("Tranches de " + segmentSeconds + " s, " + ready.size()
-                + " en attente (max " + maxBacklog + ")");
+        lines.add(Lang.t("Direct : ", "Live stream: ") + PlaylistManager.shorten(source));
+        lines.add(Lang.t("Tranches de ", "Slices of ") + segmentSeconds + " s, " + ready.size()
+                + Lang.t(" en attente (max ", " waiting (max ") + maxBacklog + ")");
         return lines;
     }
 }

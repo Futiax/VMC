@@ -1,5 +1,6 @@
 package ovh.futiax.minecraftvideo;
 
+
 import java.io.BufferedReader;
 import java.io.Closeable;
 import java.io.IOException;
@@ -58,7 +59,8 @@ public final class McmmStream implements Closeable {
     // (bloquant). Sinon si mcmm n'ecrit jamais rien on reste bloque sans pouvoir le tuer.
     public McmmStream(Logger logger, ToolInstaller tools, String mcmmPath, String palettePath,
                       String source, int requestedWidth, int requestedHeight, int requestedFps,
-                      long seekOffsetMillis, RenderMode renderMode) throws IOException {
+                      long seekOffsetMillis, RenderMode renderMode, int qmin, String hwaccel,
+                      String ompWaitPolicy, int dataSkip, int refreshFrames) throws IOException {
         java.util.List<String> cmd = new java.util.ArrayList<>();
         cmd.add(mcmmPath);
         cmd.add("--stream");
@@ -72,12 +74,29 @@ public final class McmmStream implements Closeable {
         if (renderMode.mcmmFlag() != null) {
             cmd.add(renderMode.mcmmFlag());
         }
+        if (hwaccel != null && !hwaccel.isBlank() && !hwaccel.equalsIgnoreCase("none")) {
+            cmd.add("--hwaccel");
+            cmd.add(hwaccel.toLowerCase(java.util.Locale.ROOT));
+        }
+        if (renderMode == RenderMode.DATA && qmin > 0) {
+            cmd.add("--qmin");
+            cmd.add(Integer.toString(qmin));
+        }
+        if (renderMode == RenderMode.DATA && dataSkip >= 0) {   // macroblocs inchanges (pack 1.1.11+)
+            cmd.add("--skip");
+            cmd.add(Integer.toString(dataSkip));
+            cmd.add("--refresh");
+            cmd.add(Integer.toString(Math.max(1, refreshFrames)));
+        }
         cmd.add("--stats");
         cmd.add(source);
         cmd.add(Integer.toString(requestedWidth));
         cmd.add(Integer.toString(requestedHeight));
         cmd.add(Integer.toString(requestedFps));
         ProcessBuilder builder = new ProcessBuilder(cmd);
+        if (ompWaitPolicy != null && (ompWaitPolicy.equalsIgnoreCase("passive") || ompWaitPolicy.equalsIgnoreCase("active"))) {
+            builder.environment().put("OMP_WAIT_POLICY", ompWaitPolicy.toUpperCase(java.util.Locale.ROOT));
+        }
         // mcmm lance son PROPRE ffmpeg et le cherche dans le PATH : on y prefixe notre dossier
         // bin pour qu'il tombe sur celui que ToolInstaller a telecharge. Sans ca un serveur
         // sans ffmpeg systeme aurait un plugin qui marche et un mcmm qui ne decode rien.
@@ -98,16 +117,16 @@ public final class McmmStream implements Closeable {
     public void readHeader() throws IOException {
         byte[] header = stdout.readNBytes(HEADER_BYTES);
         if (header.length < HEADER_BYTES) {
-            throw new IOException("mcmm ended before writing the 16-byte stream header"
-                    + " (got " + header.length + " bytes); check mcmm-path and the video source");
+            throw new IOException(Lang.t("mcmm s'est arrêté avant d'écrire l'en-tête de 16 octets", "mcmm stopped before writing the 16-byte header")
+                    + Lang.t(" (reçu ", " (got ") + header.length + Lang.t(" octets) ; vérifie mcmm-path et la source vidéo", " bytes); check mcmm-path and the video source"));
         }
         if (header[0] != 'M' || header[1] != 'C' || header[2] != 'M' || header[3] != 'M') {
-            throw new IOException("bad stream magic from mcmm (expected \"MCMM\")");
+            throw new IOException(Lang.t("signature du flux mcmm invalide (\"MCMM\" attendu)", "invalid mcmm stream signature (\"MCMM\" expected)"));
         }
         int version = u16(header, 4);
         if (version < 1 || version > MAX_VERSION) {
-            throw new IOException("unsupported mcmm stream version " + version
-                    + " (this plugin reads 1 to " + MAX_VERSION + ")");
+            throw new IOException(Lang.t("version de flux mcmm non prise en charge : ", "unsupported mcmm stream version: ") + version
+                    + Lang.t(" (ce plugin lit de 1 à ", " (this plugin reads 1 to ") + MAX_VERSION + ")");
         }
         this.framePts = version >= 2;
         this.mapWidth = u16(header, 6);
@@ -115,17 +134,17 @@ public final class McmmStream implements Closeable {
         this.fps = u16(header, 10);
         int count = (u16(header, 12) << 16) | u16(header, 14);
         if (count != DebugTimings.MCMM_COLUMNS.length) {
-            throw new IOException("mcmm reports " + count + " timing fields, this plugin expects "
-                    + DebugTimings.MCMM_COLUMNS.length + "; mcmm-path points to another version");
+            throw new IOException("mcmm annonce " + count + Lang.t(" champs de mesure, ce plugin en attend ", " timing fields, this plugin expects ")
+                    + DebugTimings.MCMM_COLUMNS.length + Lang.t(" ; mcmm-path pointe vers une autre version", "; mcmm-path points to another version"));
         }
         this.stats = new int[count];
 
         if (mapWidth <= 0 || mapHeight <= 0 || fps <= 0) {
-            throw new IOException("invalid mcmm stream header: map_w=" + mapWidth
+            throw new IOException(Lang.t("en-tête du flux mcmm invalide : map_w=", "invalid mcmm stream header: map_w=") + mapWidth
                     + " map_h=" + mapHeight + " fps=" + fps);
         }
         if (mapWidth > MAX_DIMENSION || mapHeight > MAX_DIMENSION) {
-            throw new IOException("mcmm stream header dimensions out of range: "
+            throw new IOException(Lang.t("dimensions de l'en-tête mcmm hors limites : ", "mcmm header dimensions out of range: ")
                     + mapWidth + "x" + mapHeight + " (max " + MAX_DIMENSION + ")");
         }
     }

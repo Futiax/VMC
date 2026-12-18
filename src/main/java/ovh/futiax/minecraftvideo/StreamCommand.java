@@ -1,5 +1,6 @@
 package ovh.futiax.minecraftvideo;
 
+
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -40,32 +41,32 @@ public final class StreamCommand implements CommandExecutor, TabCompleter {
         }
         if (first.equals("stop")) {
             if (!plugin.isLive()) {
-                sender.sendMessage("[MinecraftVideo] Aucun direct en cours.");
+                sender.sendMessage(Lang.t("[MinecraftVideo] Aucun direct en cours.", "[MinecraftVideo] No live stream running."));
                 return true;
             }
             plugin.stopLiveStream(null);
-            sender.sendMessage("[MinecraftVideo] Direct arrete.");
+            sender.sendMessage(Lang.t("[MinecraftVideo] Direct arrêté.", "[MinecraftVideo] Live stream stopped."));
             return true;
         }
         if (first.equals("status")) {
             LiveStream live = plugin.getLiveStream();
             if (live == null) {
-                sender.sendMessage("[MinecraftVideo] Aucun direct en cours.");
+                sender.sendMessage(Lang.t("[MinecraftVideo] Aucun direct en cours.", "[MinecraftVideo] No live stream running."));
                 return true;
             }
             live.describe().forEach(line -> sender.sendMessage("[MinecraftVideo] " + line));
             return true;
         }
         if (!(sender instanceof Player player)) {
-            sender.sendMessage("[MinecraftVideo] Seul un joueur peut lancer un direct"
-                    + " (l'ecran se pose a sa position).");
+            sender.sendMessage(Lang.t("[MinecraftVideo] Seul un joueur peut lancer un direct", "[MinecraftVideo] Only a player can start a live stream")
+                    + Lang.t(" (l'écran se pose à sa position).", " (the screen is placed at their position)."));
             return true;
         }
         // Sans ca, /stream pendant une photo decoupe des tranches que startPlaybackIfIdle
         // ne joue jamais (le slot n'est jamais libere), en silence.
         String busy = plugin.busyReason();
         if (busy != null) {
-            sender.sendMessage("[MinecraftVideo] Impossible de lancer un direct : " + busy + ".");
+            sender.sendMessage(Lang.t("[MinecraftVideo] Impossible de lancer un direct : ", "[MinecraftVideo] Cannot start a live stream: ") + busy + ".");
             return true;
         }
         start(player, args[0]);
@@ -80,40 +81,40 @@ public final class StreamCommand implements CommandExecutor, TabCompleter {
     private boolean delay(CommandSender sender, String[] args) {
         int current = plugin.getConfig().getInt("stream-segment-seconds", 30);
         if (args.length < 2) {
-            sender.sendMessage("[MinecraftVideo] Tranches de " + current
-                    + " s. Usage: /stream delay <secondes>");
+            sender.sendMessage(Lang.t("[MinecraftVideo] Tranches de ", "[MinecraftVideo] Slices of ") + current
+                    + Lang.t(" s. Utilisation : /stream delay <secondes>", " s. Usage: /stream delay <seconds>"));
             return true;
         }
         int seconds;
         try {
             seconds = Integer.parseInt(args[1]);
         } catch (NumberFormatException e) {
-            sender.sendMessage("[MinecraftVideo] '" + args[1] + "' n'est pas un nombre.");
+            sender.sendMessage("[MinecraftVideo] '" + args[1] + Lang.t("' n'est pas un nombre.", "' is not a number."));
             return true;
         }
         if (seconds < MIN_DELAY || seconds > MAX_DELAY) {
-            sender.sendMessage("[MinecraftVideo] Duree hors limites (" + MIN_DELAY + " a "
+            sender.sendMessage(Lang.t("[MinecraftVideo] Durée hors limites (", "[MinecraftVideo] Duration out of range (") + MIN_DELAY + Lang.t(" à ", " to ")
                     + MAX_DELAY + " s).");
             return true;
         }
         plugin.getConfig().set("stream-segment-seconds", seconds);
         plugin.saveConfig();
-        sender.sendMessage("[MinecraftVideo] Tranches de " + seconds + " s"
-                + (seconds < 15 ? " (court : un raccord toutes les " + seconds
-                        + " s, ca risque de hacher)" : "") + ".");
+        sender.sendMessage(Lang.t("[MinecraftVideo] Tranches de ", "[MinecraftVideo] Slices of ") + seconds + " s"
+                + (seconds < 15 ? Lang.t(" (court : un raccord toutes les ", " (short: a seam every ") + seconds
+                        + Lang.t(" s, ça risque de hacher)", " s, it may stutter)") : "") + ".");
         if (plugin.isLive()) {
-            sender.sendMessage("[MinecraftVideo] Le direct en cours garde ses tranches de "
-                    + current + " s ; relance-le pour appliquer.");
+            sender.sendMessage(Lang.t("[MinecraftVideo] Le direct en cours garde ses tranches de ", "[MinecraftVideo] The running live stream keeps its slices of ")
+                    + current + Lang.t(" s ; relance-le pour appliquer.", " s; restart it to apply."));
         }
         return true;
     }
 
     private void start(Player player, String source) {
         LiveStream live = new LiveStream(plugin, source, player);
-        player.sendMessage("[MinecraftVideo] Resolution du direct... (tranches de "
-                + live.getSegmentSeconds() + " s, donc autant de retard sur le direct)");
+        player.sendMessage(Lang.t("[MinecraftVideo] Résolution du direct... (tranches de ", "[MinecraftVideo] Resolving the live stream... (slices of ")
+                + live.getSegmentSeconds() + Lang.t(" s, donc autant de retard sur le direct)", " s, so that much delay behind live)"));
         // yt-dlp bloque : on resout a cote, on revient sur le main pour demarrer ffmpeg.
-        plugin.getServer().getScheduler().runTaskAsynchronously(plugin.host(), () -> {
+        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
             String mediaUrl;
             try {
                 mediaUrl = plugin.getYtDlpResolver().handles(source)
@@ -122,21 +123,21 @@ public final class StreamCommand implements CommandExecutor, TabCompleter {
             } catch (IOException e) {
                 // Le detail part au log seulement : meme raison que MediaCache, ne pas offrir
                 // d'oracle sur ce que le serveur arrive a joindre.
-                plugin.getLogger().warning("Resolution du direct '" + source + "' echouee: "
+                plugin.getLogger().warning(Lang.t("Resolution du direct '", "Resolving live stream '") + source + "' echouee: "
                         + e.getMessage());
-                plugin.getServer().getScheduler().runTask(plugin.host(), () ->
-                        player.sendMessage("[MinecraftVideo] Impossible de lire ce direct"
-                                + " (voir le log serveur)."));
+                plugin.getServer().getScheduler().runTask(plugin, () ->
+                        player.sendMessage(Lang.t("[MinecraftVideo] Impossible de lire ce direct", "[MinecraftVideo] Cannot play this live stream")
+                                + Lang.t(" (voir le log serveur).", " (see the server log).")));
                 return;
             }
-            plugin.getServer().getScheduler().runTask(plugin.host(), () -> {
+            plugin.getServer().getScheduler().runTask(plugin, () -> {
                 try {
                     plugin.startLiveStream(live, mediaUrl);
-                    player.sendMessage("[MinecraftVideo] Direct lance: "
+                    player.sendMessage(Lang.t("[MinecraftVideo] Direct lancé : ", "[MinecraftVideo] Live stream started: ")
                             + PlaylistManager.shorten(source));
                 } catch (IOException e) {
-                    plugin.getLogger().warning("Demarrage du decoupage echoue: " + e.getMessage());
-                    player.sendMessage("[MinecraftVideo] Impossible de demarrer le decoupage"
+                    plugin.getLogger().warning(Lang.t("Demarrage du decoupage echoue: ", "Failed to start slicing: ") + e.getMessage());
+                    player.sendMessage(Lang.t("[MinecraftVideo] Impossible de démarrer le découpage", "[MinecraftVideo] Cannot start slicing")
                             + " (ffmpeg-path ?).");
                 }
             });

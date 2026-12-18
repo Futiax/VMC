@@ -1,5 +1,6 @@
 package ovh.futiax.minecraftvideo;
 
+
 import com.github.retrooper.packetevents.event.PacketListener;
 import com.github.retrooper.packetevents.event.PacketReceiveEvent;
 import com.github.retrooper.packetevents.event.UserDisconnectEvent;
@@ -52,6 +53,13 @@ public final class ControlBarListener implements PacketListener {
         }
         WrapperPlayClientInteractEntity packet = new WrapperPlayClientInteractEntity(event);
         int entityId = packet.getEntityId();
+        // Camera d'ecran (ScreenCamera) : la vue part de l'endroit ou se tient le corps du joueur,
+        // donc son viseur tombe sur lui-meme ; vanilla kicke ("Cannot interact with self!").
+        if (event.getPlayer() instanceof org.bukkit.entity.Player p && entityId == p.getEntityId()
+                && ScreenCamera.isWatching(p)) {
+            event.setCancelled(true);
+            return;
+        }
         if (entityId < VirtualScreen.FAKE_ID_BASE) {
             return; // vraie entite, pas nos oignons (fast path)
         }
@@ -70,8 +78,8 @@ public final class ControlBarListener implements PacketListener {
             // c'est de l'INFO, pas un warning. Pas de barre (photo, ou option coupee) = pas de
             // bouton rate : sans ce filtre, cliquer sur une photo spammerait la console.
             if (bar != null) {
-                plugin.getLogger().info("Interact on fake entity " + entityId
-                    + " matched no button (session=" + (session != null)
+                plugin.getLogger().info(Lang.t("Clic sur la fausse entité ", "Click on fake entity ") + entityId
+                    + Lang.t(" sans bouton correspondant (session=", " with no matching button (session=") + (session != null)
                     + ", bar=" + (bar != null)
                     + ", barIds=" + Arrays.toString(bar.getEntityIds())
                     + ")");
@@ -120,7 +128,7 @@ public final class ControlBarListener implements PacketListener {
         if (session.isStopped()) {
             return; // la video s'est finie entre le clic et ce tick
         }
-        plugin.getLogger().info("Control bar: " + button + " clicked by " + player.getName());  // TODO idem, temporaire
+        plugin.getLogger().info(Lang.t("Barre de contrôle : ", "Control bar: ") + button + Lang.t(" cliqué par ", " clicked by ") + player.getName());  // TODO idem, temporaire
         switch (button) {
             case PLAY_PAUSE -> {
                 if (session.isPaused()) {
@@ -139,8 +147,8 @@ public final class ControlBarListener implements PacketListener {
                 boolean hasNext = !plugin.getPlaylist().isEmpty();
                 session.stop();
                 message(player, hasNext
-                        ? "Skipped — starting the next queued video..."
-                        : "Skipped (the queue is empty — stopped).");
+                        ? Lang.t("Vidéo passée, lancement de la suivante...", "Video skipped, starting the next one...")
+                        : Lang.t("Vidéo passée (la file est vide : arrêt).", "Video skipped (the queue is empty: stopping)."));
             }
         }
     }
@@ -148,12 +156,12 @@ public final class ControlBarListener implements PacketListener {
     // seek relatif depuis la position courante, meme semantique que /video seek
     private void seekRelative(PlaybackSession session, Player player, long deltaMillis) {
         if (plugin.isLive()) {      // rien a naviguer dans un direct, voir VideoCommand.handleSeek
-            message(player, "Cannot seek a live stream.");
+            message(player, Lang.t("Impossible de se déplacer dans un direct.", "Cannot seek in a live stream."));
             return;
         }
         long target = Math.max(0, session.getPositionMillis() + deltaMillis);
         if (session.seekTo(target)) {
-            message(player, "Seeking to "
+            message(player, Lang.t("Déplacement à ", "Seeking to ")
                     + PlaybackSession.formatTimestamp(target) + "...");
         }
     }
@@ -168,7 +176,7 @@ public final class ControlBarListener implements PacketListener {
             return;
         }
         try {
-            plugin.getServer().getScheduler().runTask(plugin.host(), task);
+            plugin.getServer().getScheduler().runTask(plugin, task);
         } catch (IllegalStateException | IllegalPluginAccessException e) {
             // desactive entre le check et le schedule, le clic ne sert plus a rien
         }

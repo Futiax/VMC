@@ -1,5 +1,6 @@
 package ovh.futiax.minecraftvideo;
 
+
 import java.util.Set;
 import java.util.Locale;
 
@@ -33,7 +34,7 @@ public record SubtitleTrack(int index, String codec, String language, String tit
             sb.append(" \"").append(title).append('"');
         }
         if (!textBased()) {
-            sb.append(" (bitmap track, not supported)");
+            sb.append(Lang.t(" (piste en images, non prise en charge)", " (image track, not supported)"));
         }
         return sb.toString();
     }

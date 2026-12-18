@@ -1,5 +1,6 @@
 package ovh.futiax.minecraftvideo;
 
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -110,7 +111,7 @@ public final class MediaCache {
                 try {
                     Files.deleteIfExists(e.file);
                 } catch (IOException ex) {
-                    logger.warning("Could not delete cached file " + e.file + ": " + ex.getMessage());
+                    logger.warning(Lang.t("Impossible de supprimer le fichier en cache ", "Could not delete the cached file ") + e.file + ": " + ex.getMessage());
                 }
             }
         }
@@ -147,7 +148,7 @@ public final class MediaCache {
                     Files.deleteIfExists(file);
                 } catch (IOException ignored) {
                 }
-                throw new IOException("source no longer referenced");
+                throw new IOException(Lang.t("source qui n'est plus utilisée", "source no longer in use"));
             }
             e.file = file;
             return file.toString();
@@ -158,7 +159,7 @@ public final class MediaCache {
         try {
             Files.createDirectories(cacheDir);
         } catch (IOException e) {
-            throw new IOException("cannot create cache dir " + cacheDir + ": " + e.getMessage());
+            throw new IOException(Lang.t("impossible de créer le dossier de cache ", "cannot create the cache folder ") + cacheDir + ": " + e.getMessage());
         }
         Path target = cacheDir.resolve(cacheName(source));
         Path tmp = cacheDir.resolve(cacheName(source) + ".part");
@@ -178,10 +179,10 @@ public final class MediaCache {
                 // le media que la page annonce elle-meme dans ses balises og:/twitter:.
                 String media = pageMediaUrl(source);
                 if (media == null) {
-                    throw new IOException("no video or image found on this page ("
+                    throw new IOException(Lang.t("aucune vidéo ni image trouvée sur cette page (", "no video or image found on this page (")
                             + e.getMessage() + ")");
                 }
-                logger.info("yt-dlp found nothing on " + source + ", using its preview media "
+                logger.info(Lang.t("yt-dlp n'a rien trouvé sur ", "yt-dlp found nothing on ") + source + Lang.t(", utilisation du média d'aperçu ", ", using the preview media ")
                         + media);
                 return publish(fetchToFile(media, tmp, abort), target, source);
             } catch (IOException e) {
@@ -200,8 +201,8 @@ public final class MediaCache {
         long advertised = response.headers().firstValueAsLong("content-length").orElse(-1L);
         if (maxBytes > 0 && advertised > maxBytes) {
             response.body().close();
-            throw new IOException("source is " + (advertised / (1024 * 1024))
-                    + " MB, over the " + (maxBytes / (1024 * 1024)) + " MB cache cap");
+            throw new IOException(Lang.t("la source fait ", "the source is ") + (advertised / (1024 * 1024))
+                    + Lang.t(" Mo, au-dessus de la limite du cache de ", " MB, above the cache limit of ") + (maxBytes / (1024 * 1024)) + " Mo");
         }
 
         long total = 0;
@@ -211,12 +212,12 @@ public final class MediaCache {
             int n;
             while ((n = in.read(buf)) >= 0) {
                 if (abort.getAsBoolean() || Thread.currentThread().isInterrupted()) {
-                    throw new IOException("download aborted");
+                    throw new IOException(Lang.t("téléchargement annulé", "download cancelled"));
                 }
                 total += n;
                 if (maxBytes > 0 && total > maxBytes) {
-                    throw new IOException("source exceeds the "
-                            + (maxBytes / (1024 * 1024)) + " MB cache cap");
+                    throw new IOException(Lang.t("la source dépasse la limite du cache de ", "the source exceeds the cache limit of ")
+                            + (maxBytes / (1024 * 1024)) + " Mo");
                 }
                 out.write(buf, 0, n);
             }
@@ -288,10 +289,10 @@ public final class MediaCache {
             Files.move(downloaded, target, StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
             deleteQuietly(downloaded);
-            throw new IOException("could not finalize cache file: " + e.getMessage());
+            throw new IOException(Lang.t("impossible de finaliser le fichier en cache : ", "cannot finalize the cached file: ") + e.getMessage());
         }
-        logger.info("Cached " + source + " -> " + target
-                + " (" + (Files.size(target) / (1024 * 1024)) + " MB)");
+        logger.info(Lang.t("Mis en cache : ", "Cached: ") + source + " -> " + target
+                + " (" + (Files.size(target) / (1024 * 1024)) + " Mo)");
         return target;
     }
 
@@ -312,7 +313,7 @@ public final class MediaCache {
                 if (e instanceof InterruptedException) {
                     Thread.currentThread().interrupt();
                 }
-                throw new IOException("could not open " + source + ": " + e.getMessage());
+                throw new IOException(Lang.t("impossible d'ouvrir ", "cannot open ") + source + ": " + e.getMessage());
             }
             int code = response.statusCode();
             if (code == 200) {
@@ -322,7 +323,7 @@ public final class MediaCache {
                 response.body().close();
                 String location = response.headers().firstValue("location").orElse(null);
                 if (location == null) {
-                    throw new IOException("redirect with no Location for " + source);
+                    throw new IOException(Lang.t("redirection sans adresse (Location) pour ", "redirect without an address (Location) for ") + source);
                 }
                 // On resout les redirects relatifs contre le saut courant, puis on revalide le
                 // nouvel hote : une origine publique ne doit pas pouvoir nous renvoyer sur une
@@ -331,9 +332,9 @@ public final class MediaCache {
                 continue;
             }
             response.body().close();
-            throw new IOException("server returned HTTP " + code + " for " + source);
+            throw new IOException(Lang.t("le serveur a répondu HTTP ", "the server answered HTTP ") + code + Lang.t(" pour ", " for ") + source);
         }
-        throw new IOException("too many redirects for " + source);
+        throw new IOException(Lang.t("trop de redirections pour ", "too many redirects for ") + source);
     }
 
     // Parse l'url, exige un scheme http/https, et la refuse si N'IMPORTE LAQUELLE des IPs
@@ -347,26 +348,26 @@ public final class MediaCache {
         try {
             uri = URI.create(url);
         } catch (IllegalArgumentException e) {
-            throw new IOException("invalid URL");
+            throw new IOException("URL invalide");
         }
         String scheme = uri.getScheme();
         if (scheme == null
                 || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) {
-            throw new IOException("unsupported URL scheme");
+            throw new IOException(Lang.t("type d'URL non pris en charge", "unsupported URL type"));
         }
         String host = uri.getHost();
         if (host == null) {
-            throw new IOException("URL has no host");
+            throw new IOException(Lang.t("URL sans nom de serveur", "URL without a host name"));
         }
         InetAddress[] addresses;
         try {
             addresses = InetAddress.getAllByName(host);
         } catch (UnknownHostException e) {
-            throw new IOException("cannot resolve host " + host);
+            throw new IOException(Lang.t("serveur introuvable (DNS) : ", "host not found (DNS): ") + host);
         }
         for (InetAddress address : addresses) {
             if (isNonPublic(address)) {
-                throw new IOException("refusing to fetch a non-public/internal address");
+                throw new IOException(Lang.t("refus de charger une adresse interne ou non publique", "refusing to load an internal or non-public address"));
             }
         }
         return uri;
@@ -415,7 +416,7 @@ public final class MediaCache {
                 deleteQuietly(p);
             }
         } catch (IOException e) {
-            logger.warning("Could not clean cache dir " + cacheDir + ": " + e.getMessage());
+            logger.warning(Lang.t("Impossible de nettoyer le dossier de cache ", "Could not clean the cache folder ") + cacheDir + ": " + e.getMessage());
         }
     }
 

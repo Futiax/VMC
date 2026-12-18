@@ -1,253 +1,320 @@
-# MCDATA configuration.
+# Configuration de VMC (vidéos, photos et directs sur des écrans de cartes).
 
-# Push the MCDATA resource pack (core shaders + post effects) to players when they join.
-# Minecraft does not carry packs over its own protocol: the server sends a URL and a SHA-1,
-# and the client fetches the zip over HTTP.
+# Langue des messages du plugin : en (anglais, par défaut) ou fr. Se change à chaud avec /vmc lang <en|fr>.
+# Plugin message language: en (English, default) or fr. Change it live with /vmc lang <en|fr>.
+language: en
+
+# Envoyer le resource pack de VMC (core shaders, post-effects vidéo, grains du son pcm) aux joueurs à
+# leur connexion. Le plugin MCDATA, s'il est installé, envoie le sien à côté.
+# Minecraft ne transporte pas les packs dans son propre protocole : le serveur envoie une URL et
+# un SHA-1, et le client télécharge le zip en HTTP.
 resource-pack: true
 
-# By default players download the pack from its GitHub release (pack-<id>, published by the CI,
-# <id> = the pack's content): nothing to host, nothing to open. The URL is derived from the pack
-# this jar was built with, so an upgrade follows along on its own -- that is why it is not
-# written here (your config.yml is never overwritten).
+# Par défaut, les joueurs téléchargent le pack depuis sa release GitHub (pack-<id>, publiée par la
+# CI, <id> = le contenu du pack) : rien à héberger, rien à ouvrir. L'URL est déduite du pack avec
+# lequel ce jar a été construit, donc elle suit toute seule les mises à jour. C'est pour ça qu'elle
+# n'est pas écrite ici (ton config.yml n'est jamais écrasé).
 #
-# resource-pack-selfhost: true serves the pack from a tiny HTTP server inside the plugin
-# instead, for players without internet access. resource-pack-port must then be reachable BY
-# PLAYERS, and it is NOT the game port: a closed port ends in "Connection refused".
+# resource-pack-selfhost: true sert le pack depuis un petit serveur HTTP intégré au plugin, pour
+# les joueurs sans accès à internet. resource-pack-port doit alors être joignable PAR LES JOUEURS,
+# et ce n'est PAS le port du jeu : un port fermé finit en « Connection refused ».
 resource-pack-selfhost: false
-resource-pack-port: 8098
+resource-pack-port: 8099   # 8098 = celui de MCDATA
 
-# Explicit URL of a pack.zip hosted elsewhere. Empty = the GitHub release above.
+# URL explicite d'un pack.zip hébergé ailleurs. Vide = la release GitHub ci-dessus.
 resource-pack-url: ""
 
-# Kick players who decline the pack. Leave off until players actually receive it.
+# Expulser les joueurs qui refusent le pack. À laisser désactivé tant que les joueurs ne le
+# reçoivent pas vraiment.
 resource-pack-required: false
 
-# Message shown in the client's pack prompt. Empty = vanilla wording.
+# Message affiché dans la demande de pack du client. Vide = le texte de Minecraft.
 resource-pack-prompt: ""
 
-# Tick rate (per second) at which the beacon channel sends data to players.
-# 20 = every server tick.
-channel-rate: 20
-
-# Path to the mcmm native binary (auto-extracted from the jar if empty).
+# Chemin du binaire natif mcmm (extrait automatiquement du jar si vide).
 mcmm-path: ""
 
-# Path to the vanilla map palette JSON (auto-extracted from the jar if empty).
+# Chemin du JSON de la palette des cartes vanilla (extrait automatiquement du jar si vide).
 palette-path: ""
-
-# Default FPS for video playback.
-video-fps: 20
 
 # ====================== VMC (/video /vmc /photo /stream) ======================
 # mcmm-path, palette-path et le resource pack sont ceux de MCDATA ci-dessus.
 
-# Client post-effect pushed to every viewer while a screen is displayed
-# (/posteffect add|remove, Minecraft 26.3+ servers only; ignored with a warning
-# on older servers). Meant for the VMC resource pack: set it to
-# "minecraft:custom_palette" together with a palette-path pointing at the SAME
-# custom palette the pack was generated from -- mcmm quantizes on it, the
-# pack displays it. Players without the pack see vanilla map colours instead.
-# In render-mode data, the data wall's decoder (minecraft:vmc_data or minecraft:vmc_data_lan) is
-# pushed INSTEAD of this one (see below).
-# Empty = off.
+# Post-effect client envoyé à chaque spectateur tant qu'un écran est affiché
+# (/posteffect add|remove, serveurs Minecraft 26.3+ seulement ; ignoré avec un avertissement
+# sur les serveurs plus anciens). Prévu pour le resource pack VMC : mets
+# "minecraft:custom_palette" avec un palette-path qui pointe vers la MÊME palette
+# personnalisée que celle du pack. mcmm quantifie avec, le pack l'affiche. Les joueurs
+# sans le pack voient les couleurs de carte vanilla à la place.
+# En render-mode data, le décodeur du mur data (minecraft:vmc_data ou minecraft:vmc_data_lan)
+# est envoyé À LA PLACE de celui-ci (voir plus bas).
+# Vide = désactivé.
 post-effect: ""
 
-# Default screen size in maps (each map is 128x128 pixels) and default fps,
-# used when /video play is called without explicit [w] [h] [fps] arguments.
-# Change in-game with /vmc size <w> <h> and /vmc fps <n>.
+# Taille d'écran par défaut en cartes (chaque carte fait 128x128 pixels) et fps par défaut,
+# utilisés quand /video play est lancé sans [l] [h] [fps].
+# Se change en jeu avec /vmc size <l> <h> et /vmc fps <n>.
 default-width: 4
 default-height: 3
 default-fps: 10
 
-# How the picture is turned into map colours (/vmc render ...):
-#   normal  ffmpeg scales the picture to the screen, nearest palette colour.
-#   dither  same + Floyd-Steinberg dithering (mcmm --dither). The map palette has
-#           ~250 colours, so flat gradients (skies, fades) band visibly; dithering
-#           trades that banding for fine noise and lands much closer to the source.
-#           COST: the noise changes every frame, so "only resend the tiles that
-#           changed" stops helping and bandwidth goes back to a full frame every
-#           time. If /video status reports dropped frames, go back to normal.
-#   strict  no invented colour (mcmm --strict): the picture is scaled by a WHOLE
-#           factor with nearest neighbour (every pixel becomes a k x k block, or
-#           one pixel in k is kept when it is too big) and centred on black. For
-#           pixel art and QR codes: 'normal' greys every edge as soon as the size
-#           does not match. Fills the screen only when the size divides exactly.
-#           Pictures larger than 8192 px on a side are refused in this mode.
-#   data    EXPERIMENTAL (mcmm --data): no longer a picture on the maps. The picture
-#           is DCT-compressed into a wall of colour symbols that only players
-#           with the VMC resource pack can decode (post effect minecraft:vmc_data,
-#           client 26.3+); they see the picture drawn in a canvas at the centre of
-#           their screen. Players without the pack just see noise.
-#           The screen is ALWAYS the data-wall size below, whatever size is asked, and
-#           has no control bar (it would hide part of the wall). The wall's decoder
-#           post effect is pushed to every viewer instead of post-effect (with
-#           /posteffect, 26.3+ servers; on an older server players must apply it
-#           themselves).
-#           To decode: stand facing the wall, centred, with the WHOLE wall on screen,
-#           in daylight or at full brightness so the map colours stay exact. Too far
-#           and the symbols get smaller than ~2 screen pixels: the wall is not read.
-# An older config with "dither: true" and no render-mode keeps dithering.
-# Applies to the next /video play, /photo or /stream.
+# Comment l'image est convertie en couleurs de carte (/vmc render ...) :
+#   normal  ffmpeg redimensionne l'image à l'écran, couleur de palette la plus proche.
+#   dither  pareil + tramage Floyd-Steinberg (mcmm --dither). La palette des cartes a
+#           environ 250 couleurs, donc les dégradés (ciels, fondus) font des bandes
+#           visibles ; le tramage remplace ces bandes par un bruit fin, bien plus proche
+#           de la source.
+#           COÛT : le bruit change à chaque image, donc « ne renvoyer que les tuiles
+#           qui ont changé » ne sert plus à rien et le débit remonte à une image
+#           complète à chaque fois. Si /video status signale des images perdues,
+#           reviens à normal.
+#   strict  aucune couleur inventée (mcmm --strict) : l'image est agrandie d'un facteur
+#           ENTIER au plus proche voisin (chaque pixel devient un bloc k x k, ou un
+#           pixel sur k est gardé si elle est trop grande) et centrée sur fond noir.
+#           Pour le pixel art et les QR codes : 'normal' grise chaque bord dès que la
+#           taille ne correspond pas. Ne remplit l'écran que si la taille se divise
+#           exactement. Les images de plus de 8192 px de côté sont refusées dans ce mode.
+#   data    EXPÉRIMENTAL (mcmm --data) : les cartes ne portent plus une image. Elle est
+#           compressée (DCT) dans un mur de symboles colorés que seuls les joueurs avec
+#           le resource pack VMC peuvent décoder (post-effect minecraft:vmc_data,
+#           client 26.3+) ; ils voient l'image dessinée dans un cadre au centre de leur
+#           écran. Les joueurs sans le pack ne voient que du bruit.
+#           L'écran a TOUJOURS la taille du mur data ci-dessous, quelle que soit la
+#           taille demandée, et n'a pas de barre de contrôle (elle cacherait une partie
+#           du mur). Le post-effect décodeur du mur est envoyé à chaque spectateur à la
+#           place de post-effect (avec /posteffect, serveurs 26.3+ ; sur un serveur plus
+#           ancien, les joueurs doivent l'appliquer eux-mêmes).
+#           Pour décoder : se tenir face au mur, centré, avec le mur ENTIER à l'écran,
+#           de jour ou à pleine luminosité pour que les couleurs des cartes restent
+#           exactes. Trop loin, les symboles passent sous ~2 pixels d'écran : le mur
+#           n'est pas lu.
+# Une ancienne config avec "dither: true" et sans render-mode garde le tramage.
+# S'applique au prochain /video play, /photo ou /stream.
 render-mode: normal
 
-# The wall used by render-mode data (/vmc data <wan|lan>):
-#   wan  4x2 maps, an 848x464 picture, up to ~9 Mbit/s per viewer at 10 fps (18 at 20).
-#        Readable (FOV 70) from about 1.4 to 3.2 blocks at 1080p.
-#   lan  5x3 maps, a 1232x720 picture: more data, a better image, but up to ~19 Mbit/s per
-#        viewer at 10 fps (38 at 20) and twice the encoding work for the server. The whole
-#        wall must still fit on screen with readable symbols: at 1080p only from about
-#        2.1 to 3.1 blocks away (FOV 70). Players decode it with minecraft:vmc_data_lan
-#        (same VMC resource pack).
+# Le mur utilisé par render-mode data (/vmc data <wan|lan>) :
+#   wan  4x2 cartes, image 848x464, jusqu'à ~9 Mbit/s par spectateur à 10 fps (18 à 20).
+#        Lisible (FOV 70) d'environ 1,4 à 3,2 blocs en 1080p.
+#   lan  5x3 cartes, image 1232x720 : plus de données, une meilleure image, mais jusqu'à
+#        ~19 Mbit/s par spectateur à 10 fps (38 à 20) et deux fois plus d'encodage pour le
+#        serveur. Le mur entier doit tenir à l'écran avec des symboles lisibles : en 1080p,
+#        seulement d'environ 2,1 à 3,1 blocs (FOV 70). Les joueurs le décodent avec
+#        minecraft:vmc_data_lan (même resource pack VMC).
 data-wall: wan
 
-# Clickable control bar floating under the screen (packet-only entities, like
-# the screen itself): rewind 10s / play-pause / forward 10s / skip to the next
-# queued video. Only players with the minecraftvideo.use permission can click
-# the buttons; everyone sees them. Applies to the next /video play.
+# Plancher du pas de quantification q du rendu data (/vmc qmin <0-255>). 0 = le q le plus fin qui
+# tient. Défaut 32 : mesuré sur un mur 5x3 avec data-skip et map-patches, -1,6 dB de qualité d'image
+# pour environ 17 % d'octets en moins que qmin 0 (30 % de moins qu'avant le saut et les patchs) et un
+# tiers de CPU mcmm en moins (recherche de q plus courte). 64 : -3,2 dB, moitié moins d'octets
+# qu'avant.
+data-qmin: 32
+
+# N'envoyer que le rectangle modifié de chaque carte au lieu de la carte 128x128 entière (les paquets
+# de carte vanilla portent un rectangle). Les joueurs qui ont raté des images ou qui viennent
+# d'arriver reçoivent toujours des cartes entières. Le plus gros gain est en render-mode data avec
+# data-skip (le flux ne remplit plus le mur). false = cartes entières.
+map-patches: true
+# Macroblocs inchangés en render-mode data (/vmc skip <off|0-10000> [images-entre-rafraîchissements]).
+# Un bloc 16x16 dont l'image a à peine bougé n'est pas renvoyé : le client garde ce qu'il affiche déjà
+# (il faut le resource pack VMC de MCDATA 1.1.11 ou plus ; un pack plus ancien affiche n'importe quoi
+# à la place de ces blocs, mets off).
+# Le nombre dit de combien un bloc gardé peut être moins bon qu'un bloc recodé, en % (0 = pas moins
+# bon, à un niveau de gris près). Mesuré sur un mur 5x3 : ~31 % de blocs gardés, -0,3 dB, 17 % de
+# tuiles envoyées en moins.
+# data-refresh-frames : chaque bloc est renvoyé au moins une fois toutes les N images, donc un joueur
+# qui vient de regarder le mur (ou qui a raté des images) retrouve l'image complète dans ce délai.
+data-skip: 0
+data-refresh-frames: 40
+# Décodage vidéo par le GPU dans ffmpeg (/vmc hwaccel <none|vaapi>). vaapi = Intel/AMD sous Linux ;
+# l'utilisateur du serveur doit avoir accès à /dev/dri/renderD128 (groupe render). Les codecs que le
+# GPU ne sait pas décoder repassent en logiciel. Seul le décodage passe sur le GPU : le
+# redimensionnement et la conversion des couleurs ne changent pas.
+ffmpeg-hwaccel: none
+
+# Comment les threads OpenMP de mcmm attendent entre deux zones parallèles
+# (/vmc omp <passive|default|active>).
+# passive (défaut) = dormir tout de suite : mesuré sur un Celeron 4 cœurs, environ 1,1 cœur de CPU en
+# moins pour le même résultat, et moins d'images en retard. default = le réglage de libgomp (tourner
+# un moment puis dormir) ; active = tourner en boucle.
+omp-wait-policy: passive
+
+# Caméra fixée face à l'écran (/video watch [on|off] [joueur], s'accroupir pour sortir). En paquets
+# seuls : une entité d'affichage invisible apparaît pour ce seul joueur à la distance de lecture,
+# centrée sur l'écran, et la vue du client est placée dessus. Pas de changement de mode de jeu, pas de
+# téléportation, rien d'enregistré. Garde le mur data entier à l'écran et à la bonne taille, et
+# bloque les changements de FOV dus au sprint et aux effets.
+#   data   (défaut) le joueur qui lance /video play est fixé automatiquement en render-mode data
+#   always pareil dans tous les modes de rendu
+#   off    seulement avec /video watch
+screen-camera: data
+# Barre de contrôle cliquable sous l'écran (entités en paquets seuls, comme l'écran
+# lui-même) : reculer de 10 s / lecture-pause / avancer de 10 s / passer à la vidéo
+# suivante de la file. Seuls les joueurs avec la permission minecraftvideo.use peuvent
+# cliquer ; tout le monde la voit. S'applique au prochain /video play.
 control-bar-enabled: true
 
-# How far a player can be from the screen and still be sent the video, in blocks. A screen
-# costs its full bandwidth PER viewer (a 5x3 screen at 20 fps is roughly 30 Mbit/s each), so
-# streaming to someone mining 5000 blocks away — or standing in another world — is pure waste.
-# Players walking in or out of range are picked up within a second, and someone coming back
-# gets a complete frame, never a half-updated one.
-# Set to 0 to send to every player in the screen's world, whatever the distance.
+# Distance maximale, en blocs, entre un joueur et l'écran pour qu'il reçoive encore la vidéo. Un
+# écran coûte son débit complet PAR spectateur (un écran 5x3 à 20 fps fait environ 30 Mbit/s
+# chacun), donc l'envoyer à quelqu'un qui mine à 5000 blocs, ou qui est dans un autre monde, est du
+# pur gaspillage. Les joueurs qui entrent dans la portée ou en sortent sont pris en compte en moins
+# d'une seconde, et quelqu'un qui revient reçoit une image complète, jamais à moitié à jour.
+# Mets 0 pour envoyer à tous les joueurs du monde de l'écran, quelle que soit la distance.
 viewer-range-blocks: 64
 
-# --- Subtitle overlay geometry (also settable in-game: /vmc sub ...) ---
-#   size   = text scale (bigger = larger glyphs)
-#   height = blocks above the screen's bottom edge (raises the text; negative
-#            lowers it below the edge; a control bar, if present, adds its own
-#            clearance above this automatically)
-#   depth  = blocks in front of the screen surface (0 = on the plane; a small
-#            value avoids z-fighting; negative places it behind the plane)
-# Applies to the next /video play.
+# --- Position des sous-titres (réglable aussi en jeu : /vmc sub ...) ---
+#   size   = échelle du texte (plus grand = lettres plus grandes)
+#   height = blocs au-dessus du bord bas de l'écran (monte le texte ; négatif
+#            le descend sous le bord ; s'il y a une barre de contrôle, elle ajoute
+#            automatiquement sa propre marge)
+#   depth  = blocs devant la surface de l'écran (0 = sur le plan ; une petite
+#            valeur évite le scintillement ; négatif le place derrière)
+# S'applique au prochain /video play.
 subtitle-size: 1.0
 subtitle-height: 0.45
 subtitle-depth: 0.05
 
-# --- Remote source cache ---
-# Download an http(s) source to a local file (plugins/MCDATA/cache)
-# ONCE, so mcmm, the audio ffmpeg, ffprobe and the subtitle ffmpeg all read the
-# local file instead of each opening its own connection to the origin. This
-# avoids the concurrent-connection load that makes hosts like archive.org answer
-# "5XX Server Error", and means a seek or a subtitle toggle never re-fetches.
-# The file is kept while the URL is still queued or playing and removed once its
-# last occurrence ends; the whole cache is wiped on server stop. Local file
-# paths are always played directly (never cached).
+# --- Cache des sources distantes ---
+# Télécharger une source http(s) UNE SEULE FOIS dans un fichier local
+# (plugins/MCDATA/cache), pour que mcmm, le ffmpeg du son, ffprobe et le ffmpeg des
+# sous-titres lisent tous ce fichier au lieu d'ouvrir chacun leur connexion. Ça évite
+# les connexions simultanées qui font répondre « 5XX Server Error » à des hébergeurs
+# comme archive.org, et un déplacement ou un changement de sous-titres ne
+# retélécharge jamais rien.
+# Le fichier est gardé tant que l'URL est en file ou en lecture, puis supprimé à la fin
+# de sa dernière utilisation ; tout le cache est vidé à l'arrêt du serveur. Les chemins
+# locaux sont toujours lus directement (jamais mis en cache).
 cache-remote-sources: true
 
-# Hard size cap: a remote source larger than this is REFUSED (a clear message,
-# not a silent stream). In megabytes.
-# For safety the download refuses non-public targets (loopback, link-local incl.
-# cloud metadata, private/CGNAT/ULA ranges), re-validated across redirects.
+# Taille maximale : une source distante plus grosse est REFUSÉE (avec un message clair,
+# pas un direct silencieux). En mégaoctets.
+# Par sécurité, le téléchargement refuse les cibles non publiques (loopback, link-local
+# dont les métadonnées cloud, plages privées/CGNAT/ULA), revérifiées à chaque redirection.
 cache-max-size-mb: 2048
 
-# --- YouTube (and 1000+ other sites) support, via yt-dlp ---
-# When enabled, an http(s) source that is NOT a direct media file (a YouTube
-# watch page, etc.) is DOWNLOADED by yt-dlp itself (a low-res <=480p stream,
-# exactly right for 128px map screens; video and audio are merged with the
-# ffmpeg configured below). yt-dlp must do the fetching: the signed CDN urls it
-# resolves only answer to the exact request it negotiated. Requires the
-# remote-source cache above to be on (default). Direct media URLs and local
-# paths ignore yt-dlp entirely.
+# --- YouTube (et plus de 1000 autres sites), via yt-dlp ---
+# Si activé, une source http(s) qui n'est PAS directement un fichier vidéo (une page
+# YouTube, etc.) est TÉLÉCHARGÉE par yt-dlp lui-même (un flux <=480p, exactement ce
+# qu'il faut pour des cartes de 128 px ; la vidéo et le son sont réunis avec le ffmpeg
+# configuré plus bas). C'est yt-dlp qui doit télécharger : les URL signées qu'il obtient
+# ne répondent qu'à la requête exacte qu'il a négociée. Le cache des sources distantes
+# ci-dessus doit être activé (c'est le défaut). Les URL directes de fichiers et les
+# chemins locaux n'utilisent pas yt-dlp du tout.
 #
-# yt-dlp is NOT bundled (it is ~30 MB per platform and its extractors break
-# often). Instead the plugin finds it in this order and, only if needed,
-# downloads it ONCE from yt-dlp's official GitHub releases into
-# plugins/MCDATA/bin (then self-updates it in the background):
-#   1. yt-dlp-path below, if set;
-#   2. a yt-dlp already on the server's PATH (preferred: the admin maintains it);
-#   3. a copy this plugin downloads on the first YouTube-style play.
+# yt-dlp n'est PAS embarqué (environ 30 Mo par plateforme, et ses extracteurs cassent
+# souvent). Le plugin le cherche dans cet ordre et, seulement si besoin, le télécharge
+# UNE FOIS depuis les releases GitHub officielles de yt-dlp dans plugins/MCDATA/bin
+# (puis le met à jour en arrière-plan) :
+#   1. yt-dlp-path ci-dessous, s'il est renseigné ;
+#   2. un yt-dlp déjà dans le PATH du serveur (préféré : l'admin s'en occupe) ;
+#   3. une copie que le plugin télécharge à la première lecture de type YouTube.
 youtube-support: true
 
-# Explicit path to a yt-dlp executable. Leave EMPTY to auto-detect / auto-download
-# as described above. Set it to use a specific build (or a PATH name like "yt-dlp").
+# Chemin explicite d'un exécutable yt-dlp. Laisse VIDE pour la détection et le
+# téléchargement automatiques décrits ci-dessus. Renseigne-le pour utiliser une version
+# précise (ou un nom du PATH comme "yt-dlp").
 yt-dlp-path: ""
 
-# --- Live streams (/stream) ---
-# A live source cannot be played directly: the video converter and the audio ffmpeg open two
-# INDEPENDENT connections, and on a live stream they join at different segments — a permanent
-# audio/video offset of random size. So a live stream is RECORDED into slices of finished local
-# files, which then play back exactly like ordinary videos, perfectly in sync.
+# --- Directs (/stream) ---
+# Un direct ne peut pas être lu tel quel : le convertisseur vidéo et le ffmpeg du son ouvrent deux
+# connexions INDÉPENDANTES, et sur un direct elles arrivent à des segments différents, d'où un
+# décalage son/image permanent et aléatoire. Un direct est donc ENREGISTRÉ en tranches de fichiers
+# locaux terminés, lues ensuite exactement comme des vidéos normales, parfaitement synchronisées.
 #
-# The slice length is the whole trade-off, both ways at once:
-#   longer  = further behind the live edge (at least one slice), but fewer seams
-#   shorter = closer to live, but every slice change costs a screen restart (about a second of
-#             frozen picture), so short slices stutter constantly
-# 30 is a sane starting point. Below ~15 the stutter dominates.
+# La durée des tranches est tout le compromis, dans les deux sens à la fois :
+#   plus longue = plus de retard sur le direct (au moins une tranche), mais moins de raccords
+#   plus courte = plus proche du direct, mais chaque changement de tranche relance l'écran (environ
+#                 une seconde d'image figée), donc des tranches courtes hachent en permanence
+# 30 est un bon point de départ. Sous ~15, les saccades dominent.
 stream-segment-seconds: 30
 
-# How many slices may wait in line before the oldest are dropped. A live stream waits for
-# nobody: if the server cannot render in real time the backlog grows forever and you end up
-# watching the past. Dropping re-syncs to the live edge, like any streaming player does.
+# Combien de tranches peuvent attendre avant que les plus anciennes soient jetées. Un direct n'attend
+# personne : si le serveur n'arrive pas à suivre en temps réel, le retard grandit sans fin et on finit
+# par regarder le passé. En jeter recale sur le direct, comme le fait n'importe quel lecteur.
 stream-max-backlog: 3
 
-# --- Audio (requires the Simple Voice Chat mod on the server and clients) ---
-# When enabled, the video's audio is streamed into a spatialised Simple Voice
-# Chat channel anchored at the screen. If SVC is absent, videos play silently.
+# --- Son des vidéos et des directs ---
 audio-enabled: true
 
-# Audio channel layout:
-#   mono     — one channel at the screen center.
-#   stereo   — two channels anchored to the screen's left/right edges, so the
-#              client pans L/R from the viewer's own position (a fixed "cinema"
-#              image). Costs ~2x audio bandwidth.
-#   surround — 5.1 decode mapped onto 6 speakers: front L/R at the screen
-#              edges, center at the screen center, a SUBWOOFER (the LFE
-#              channel, +6 dB) at the base of the screen, rear L/R behind the
-#              audience. A 5.1+ source (or Atmos bed) maps directly; a
-#              mono/stereo source gets a REAL upmix (center/rears/LFE are
-#              synthesized), so every speaker plays. Costs ~6x audio bandwidth.
-# Change in-game with /vmc audio <mono|stereo|surround>.
+# Moteur du son (se change en jeu avec /vmc sound <pcm|svc>) :
+#   pcm : SANS MOD. Le serveur analyse la bande-son (FFT à chaque tick) et la rejoue avec les
+#         grains du resource pack, par des paquets de son vanilla, posés au centre de l'écran
+#         (catégorie « Juke-box / blocs musicaux » du client). Mono, son « vocodeur » un peu
+#         robotique, mais tout joueur qui a le pack l'entend. Même moteur que /mcdata pcm.
+#   svc : Simple Voice Chat (le mod doit être sur le serveur ET chez chaque joueur). Vrai son,
+#         mono/stéréo/surround spatialisé (audio-mode ci-dessous). Sans le mod : vidéos muettes.
+audio-backend: "pcm"
+
+# Moteur pcm : nombre de sinusoïdes jouées par tick (1 à 48 ; plus = son plus riche, mais plus de
+# sons simultanés chez le client, qui en joue ~247 au plus), et volume (0,05 à 8).
+pcm-voices: 24
+pcm-gain: 1.0
+
+# audio-mode, surround-rear-distance, av-sync-delay-ms et audio-distance ne servent qu'au moteur
+# svc ; audio-start-delay-ms et ffmpeg-path servent aux deux.
+
+# Disposition des canaux audio :
+#   mono     : un canal au centre de l'écran.
+#   stereo   : deux canaux placés aux bords gauche et droit de l'écran ; le client
+#              répartit gauche/droite selon la position du spectateur (une image
+#              sonore fixe, comme au cinéma). Coûte environ 2x le débit audio.
+#   surround : 5.1 réparti sur 6 enceintes : avant gauche/droite aux bords de
+#              l'écran, centre au centre de l'écran, un CAISSON DE BASSES (le canal
+#              LFE, +6 dB) à la base de l'écran, arrière gauche/droite derrière le
+#              public. Une source 5.1 ou plus (ou un lit Atmos) est utilisée telle
+#              quelle ; une source mono/stéréo reçoit un VRAI upmix (centre,
+#              arrières et LFE sont synthétisés), donc toutes les enceintes jouent.
+#              Coûte environ 6x le débit audio.
+# Se change en jeu avec /vmc audio <mono|stereo|surround>.
 audio-mode: "mono"
 
-# How many blocks behind the screen plane (toward the audience) the surround
-# rear speakers sit. Only used with audio-mode: surround.
+# À combien de blocs du plan de l'écran (vers le public) sont placées les enceintes
+# arrière du surround. Utilisé seulement avec audio-mode: surround.
 surround-rear-distance: 10
 
-# --- A/V sync ---
-# The first video frame is sent immediately and FROZEN for
-# audio-start-delay-ms: the client absorbs the render spike of the screen
-# appearing while the picture is static, so its audio jitter buffer never
-# inflates. Then video pacing and audio start together; no content is lost to
-# the warm-up.
+# --- Synchro son/image ---
+# La première image est envoyée tout de suite et FIGÉE pendant audio-start-delay-ms :
+# le client absorbe le pic de rendu dû à l'apparition de l'écran pendant que l'image
+# est fixe, donc son tampon audio ne gonfle jamais. Puis la vidéo et le son démarrent
+# ensemble ; rien n'est perdu pendant cette attente.
 #
-# av-sync-delay-ms estimates the client-side audio buffering; that much audio
-# content is SKIPPED so the sound lands on the picture:
-#   sound arrives LATE (after the picture)  -> INCREASE it
-#   sound arrives EARLY (before the picture) -> DECREASE it (or set 0)
-# Change in-game with /vmc avsync <ms>.
+# av-sync-delay-ms estime le tampon audio côté client ; cette durée de son est SAUTÉE
+# pour que le son tombe sur l'image :
+#   son EN RETARD (après l'image)  -> AUGMENTE-le
+#   son EN AVANCE (avant l'image)  -> DIMINUE-le (ou mets 0)
+# Se change en jeu avec /vmc avsync <ms>.
 av-sync-delay-ms: 200
 audio-start-delay-ms: 1000
+# Même chose pour le moteur pcm : sa latence est celle du vocodeur (fenêtre d'analyse + demi-grain,
+# ~64 ms), pas le tampon de Simple Voice Chat. /vmc avsync règle celui du moteur actif.
+pcm-av-sync-delay-ms: 50
 
-# Path to the ffmpeg executable used to decode the audio track (must be in PATH
-# or an absolute path). ffmpeg reads local files and URLs alike.
+# Chemin de l'exécutable ffmpeg qui décode la piste audio (dans le PATH, ou un chemin
+# absolu). ffmpeg lit aussi bien les fichiers locaux que les URL.
 ffmpeg-path: "ffmpeg"
 
-# Download a portable, statically-linked ffmpeg (ffmpeg AND ffprobe) when none is
-# found, so the server needs nothing preinstalled. Resolution order at startup:
-#   1. ffmpeg-path above;
-#   2. an ffmpeg+ffprobe pair already on the server's PATH (preferred: the admin
-#      maintains it);
-#   3. a copy this plugin downloads ONCE from the official FFmpeg-Builds GitHub
-#      releases into plugins/MCDATA/bin.
+# Télécharger un ffmpeg portable et statique (ffmpeg ET ffprobe) quand aucun n'est trouvé,
+# pour que le serveur n'ait besoin de rien d'installé. Ordre de recherche au démarrage :
+#   1. ffmpeg-path ci-dessus ;
+#   2. un couple ffmpeg+ffprobe déjà dans le PATH du serveur (préféré : l'admin s'en
+#      occupe) ;
+#   3. une copie que le plugin télécharge UNE FOIS depuis les releases GitHub
+#      officielles FFmpeg-Builds dans plugins/MCDATA/bin.
 #
-# The download is ~130 MB (plus roughly as much again, briefly, while unpacking)
-# and runs in the BACKGROUND at startup: the server boots immediately, and a
-# /video play issued during that window behaves as it would without ffmpeg. The
-# LGPL build is used (nothing here encodes with x264/x265). Unpacking a Linux
-# build needs `tar` with xz support; Windows builds need nothing extra. No macOS
-# build is published upstream, so install ffmpeg yourself there.
+# Le téléchargement fait environ 130 Mo (et à peu près autant, brièvement, pendant
+# l'extraction) et tourne EN ARRIÈRE-PLAN au démarrage : le serveur démarre tout de suite,
+# et un /video play lancé pendant ce temps se comporte comme s'il n'y avait pas ffmpeg. La
+# version LGPL est utilisée (rien ici n'encode en x264/x265). Extraire une version Linux
+# demande `tar` avec le support de xz ; sous Windows, rien de plus. Aucune version macOS
+# n'est publiée : installe ffmpeg toi-même.
 #
-# Set to false to keep the old behaviour: ffmpeg must be installed by the admin.
+# Mets false pour garder l'ancien comportement : l'admin doit installer ffmpeg.
 ffmpeg-autodownload: true
 
-# Audio falloff distance in blocks (how far the screen's sound carries).
+# Distance d'atténuation du son en blocs (jusqu'où porte le son de l'écran).
 audio-distance: 48
 
-# ============================== DOOMMC (/doom) ==============================
+# ============================== /slots ==============================
 
-# Freedoom WAD for /doom (Debian/Ubuntu package "freedoom"). It must be the same WAD the resource
-# pack was generated from (tools/doom/gen_level.py): the pack holds its level and sprites.
-wad: /usr/share/games/doom/freedoom1.wad
+# Joueurs qui peuvent entrer même quand le serveur est plein, par exemple [Pseudo1, Pseudo2]
+# (/slots private add|remove <joueur> ; /slots <n> change la limite à chaud).
+reserved-slots: []

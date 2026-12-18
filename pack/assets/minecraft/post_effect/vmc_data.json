@@ -49,6 +49,15 @@
       "width": 848,
       "height": 464
     },
+    "merged": {
+      "width": 848,
+      "height": 464
+    },
+    "prev": {
+      "width": 848,
+      "height": 464,
+      "persistent": true
+    },
     "out": {}
   },
   "passes": [
@@ -270,11 +279,64 @@
     },
     {
       "vertex_shader": "minecraft:core/screenquad",
-      "fragment_shader": "minecraft:post/vmc_data_draw",
+      "fragment_shader": "minecraft:post/vmc_vlc_merge",
       "inputs": [
         {
           "sampler_name": "Img",
           "target": "img",
+          "bilinear": false
+        },
+        {
+          "sampler_name": "Prev",
+          "target": "prev",
+          "bilinear": false
+        },
+        {
+          "sampler_name": "Words",
+          "target": "words",
+          "bilinear": false
+        },
+        {
+          "sampler_name": "Fit",
+          "target": "fit",
+          "bilinear": false
+        }
+      ],
+      "output": "merged"
+    },
+    {
+      "vertex_shader": "minecraft:core/screenquad",
+      "fragment_shader": "minecraft:post/blit",
+      "inputs": [
+        {
+          "sampler_name": "In",
+          "target": "merged",
+          "bilinear": false
+        }
+      ],
+      "uniforms": {
+        "BlitConfig": [
+          {
+            "name": "ColorModulate",
+            "type": "vec4",
+            "value": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ]
+          }
+        ]
+      },
+      "output": "prev"
+    },
+    {
+      "vertex_shader": "minecraft:core/screenquad",
+      "fragment_shader": "minecraft:post/vmc_data_draw",
+      "inputs": [
+        {
+          "sampler_name": "Img",
+          "target": "merged",
           "bilinear": false
         },
         {

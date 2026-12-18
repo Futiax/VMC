@@ -1,5 +1,6 @@
 package ovh.futiax.minecraftvideo;
 
+
 import de.maxhenkel.voicechat.api.Position;
 import de.maxhenkel.voicechat.api.ServerLevel;
 import de.maxhenkel.voicechat.api.VoicechatServerApi;
@@ -41,7 +42,7 @@ import java.util.logging.Logger;
 // stream et le ferme dans stop(). Si create echoue, l'appelant garde la propriete.
 //
 // Les joueurs sans Simple Voice Chat installe/connecte n'entendent simplement rien.
-public final class AudioPlayback {
+public final class AudioPlayback implements SessionAudio {
 
     private static final int QUEUE_CAPACITY = 50;   // ~1 s de buffer (50 * 20 ms)
     private static final short[] SILENCE = new short[AudioStream.FRAME_SAMPLES];
@@ -86,7 +87,7 @@ public final class AudioPlayback {
                 LocationalAudioChannel channel =
                         api.createLocationalAudioChannel(UUID.randomUUID(), level, positions[ch]);
                 if (channel == null) {
-                    throw new IllegalStateException("SVC returned no locational audio channel");
+                    throw new IllegalStateException(Lang.t("Simple Voice Chat n'a renvoyé aucun canal audio positionné", "Simple Voice Chat returned no positional audio channel"));
                 }
                 channel.setDistance(distance);
                 final int idx = ch;
@@ -211,7 +212,7 @@ public final class AudioPlayback {
             Thread.currentThread().interrupt();
         } catch (Exception e) {
             eof = true;
-            logger.fine("Audio reader ended: " + e.getMessage());
+            logger.fine(Lang.t("Fin de la lecture audio : ", "Audio playback ended: ") + e.getMessage());
         }
     }
 

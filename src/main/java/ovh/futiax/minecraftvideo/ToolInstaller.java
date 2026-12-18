@@ -1,5 +1,6 @@
 package ovh.futiax.minecraftvideo;
 
+
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -144,13 +145,13 @@ public final class ToolInstaller {
         // 3. deja telecharge lors d'un demarrage precedent
         Path local = binDir.resolve("ffmpeg" + EXE);
         if (hasFfmpegPair(local.toString())) {
-            logger.info("ffmpeg: utilisation du binaire telecharge (" + local + ")");
+            logger.info(Lang.t("ffmpeg: utilisation du binaire telecharge (", "ffmpeg: using the downloaded binary (") + local + ")");
             return local.toString();
         }
         if (!ffmpegAutoDownload) {
-            logger.warning("ffmpeg introuvable et ffmpeg-autodownload est desactive :"
-                    + " l'audio, les sous-titres, /photo et /stream ne marcheront pas."
-                    + " Installe ffmpeg et ffprobe, ou renseigne ffmpeg-path.");
+            logger.warning(Lang.t("ffmpeg introuvable et ffmpeg-autodownload est desactive :", "ffmpeg not found and ffmpeg-autodownload is off:")
+                    + Lang.t(" l'audio, les sous-titres, /photo et /stream ne marcheront pas.", " audio, subtitles, /photo and /stream will not work.")
+                    + Lang.t(" Installe ffmpeg et ffprobe, ou renseigne ffmpeg-path.", " Install ffmpeg and ffprobe, or set ffmpeg-path."));
             return null;
         }
         // 4. on le telecharge une bonne fois
@@ -158,9 +159,9 @@ public final class ToolInstaller {
             logger.info("ffmpeg installe -> " + local);
             return local.toString();
         }
-        logger.warning("Aucun ffmpeg utilisable (rien dans le PATH, et le telechargement a"
-                + " echoue) : l'audio, les sous-titres, /photo et /stream ne marcheront pas."
-                + " Installe ffmpeg et ffprobe, ou renseigne ffmpeg-path.");
+        logger.warning(Lang.t("Aucun ffmpeg utilisable (rien dans le PATH, et le telechargement a", "No usable ffmpeg (nothing in PATH, and the download")
+                + Lang.t(" echoue) : l'audio, les sous-titres, /photo et /stream ne marcheront pas.", " failed): audio, subtitles, /photo and /stream will not work.")
+                + Lang.t(" Installe ffmpeg et ffprobe, ou renseigne ffmpeg-path.", " Install ffmpeg and ffprobe, or set ffmpeg-path."));
         return null;
     }
 
@@ -188,16 +189,16 @@ public final class ToolInstaller {
     private boolean downloadFfmpeg() {
         String asset = ffmpegAsset();
         if (asset == null) {
-            logger.warning("Pas de build ffmpeg statique pour cette plateforme ("
+            logger.warning(Lang.t("Pas de build ffmpeg statique pour cette plateforme (", "No static ffmpeg build for this platform (")
                     + System.getProperty("os.name") + " / " + System.getProperty("os.arch")
-                    + ") : installe ffmpeg et ffprobe a la main, ou renseigne ffmpeg-path.");
+                    + Lang.t(") : installe ffmpeg et ffprobe a la main, ou renseigne ffmpeg-path.", "): install ffmpeg and ffprobe by hand, or set ffmpeg-path."));
             return false;
         }
         Path archive = binDir.resolve(asset);
         Path work = binDir.resolve("ffmpeg-unpack");
         try {
             Files.createDirectories(binDir);
-            logger.info("Telechargement de ffmpeg (" + asset + ", ~130 Mo, une seule fois)...");
+            logger.info(Lang.t("Telechargement de ffmpeg (", "Downloading ffmpeg (") + asset + Lang.t(", ~130 Mo, une seule fois)...", ", ~130 MB, only once)..."));
             if (!fetch(FFMPEG_RELEASES + asset, archive)) {
                 return false;
             }
@@ -211,7 +212,7 @@ public final class ToolInstaller {
             // qu'on ecrit sous un nom qu'on choisit nous-memes.
             return adopt(work, "ffmpeg") && adopt(work, "ffprobe");
         } catch (IOException e) {
-            logger.warning("Installation de ffmpeg ratee : " + e.getMessage());
+            logger.warning(Lang.t("Installation de ffmpeg ratee : ", "ffmpeg installation failed: ") + e.getMessage());
             return false;
         } finally {
             deleteQuietly(archive);
@@ -264,7 +265,7 @@ public final class ToolInstaller {
         }
         // Dernier recours : tout extraire et laisser adopt() retrouver les binaires. Coute
         // ~400 Mo de disque le temps de l'operation, mais ne suppose rien de l'archive.
-        logger.info("Extraction selective refusee par tar, extraction complete...");
+        logger.info(Lang.t("Extraction selective refusee par tar, extraction complete...", "Selective extraction refused by tar, extracting everything..."));
         return run(List.of("tar", "-xJf", archive.toString(), "-C", work.toString()));
     }
 
@@ -302,7 +303,7 @@ public final class ToolInstaller {
                     .findFirst().orElse(null);
         }
         if (found == null) {
-            logger.warning("L'archive ffmpeg ne contient pas " + wanted);
+            logger.warning(Lang.t("L'archive ffmpeg ne contient pas ", "The ffmpeg archive does not contain ") + wanted);
             return false;
         }
         Path target = binDir.resolve(wanted);
@@ -314,13 +315,19 @@ public final class ToolInstaller {
     // ---------------------------------------------------------------- yt-dlp
 
     private String resolveYtDlp() {
+        Path local = binDir.resolve(WINDOWS ? "yt-dlp.exe" : "yt-dlp");
         if (!ytDlpConfigured.isBlank() && probe(ytDlpConfigured, "--version")) {
+            // yt-dlp-path pointe sur NOTRE copie (pour passer devant un paquet systeme trop
+            // vieux) : elle reste a notre charge, donc on continue de la mettre a jour
+            if (Path.of(ytDlpConfigured).toAbsolutePath().normalize()
+                    .equals(local.toAbsolutePath().normalize())) {
+                updateYtDlpAsync(ytDlpConfigured);
+            }
             return ytDlpConfigured;
         }
         if (probe("yt-dlp", "--version")) {
             return "yt-dlp";
         }
-        Path local = binDir.resolve(WINDOWS ? "yt-dlp.exe" : "yt-dlp");
         if (Files.exists(local) && probe(local.toString(), "--version")) {
             updateYtDlpAsync(local.toString());
             return local.toString();
@@ -329,18 +336,18 @@ public final class ToolInstaller {
             logger.info("yt-dlp installe -> " + local);
             return local.toString();
         }
-        logger.warning("yt-dlp indisponible (rien dans le PATH, et le telechargement a"
-                + " echoue) : les URLs de type YouTube ne joueront pas."
-                + " Installe yt-dlp, ou renseigne yt-dlp-path.");
+        logger.warning(Lang.t("yt-dlp indisponible (rien dans le PATH, et le telechargement a", "yt-dlp unavailable (nothing in PATH, and the download")
+                + Lang.t(" echoue) : les URLs de type YouTube ne joueront pas.", " failed): YouTube-style URLs will not play.")
+                + Lang.t(" Installe yt-dlp, ou renseigne yt-dlp-path.", " Install yt-dlp, or set yt-dlp-path."));
         return null;
     }
 
     private boolean downloadYtDlp(Path target) {
         String asset = ytDlpAsset();
         if (asset == null) {
-            logger.warning("Pas de build yt-dlp pour cette plateforme ("
+            logger.warning(Lang.t("Pas de build yt-dlp pour cette plateforme (", "No yt-dlp build for this platform (")
                     + System.getProperty("os.name") + " / " + System.getProperty("os.arch")
-                    + ") : installe yt-dlp a la main, ou renseigne yt-dlp-path.");
+                    + Lang.t(") : installe yt-dlp a la main, ou renseigne yt-dlp-path.", "): install yt-dlp by hand, or set yt-dlp-path."));
             return false;
         }
         try {
@@ -351,7 +358,7 @@ public final class ToolInstaller {
             target.toFile().setExecutable(true, false);
             return true;
         } catch (IOException e) {
-            logger.warning("Telechargement de yt-dlp rate : " + e.getMessage());
+            logger.warning(Lang.t("Telechargement de yt-dlp rate : ", "yt-dlp download failed: ") + e.getMessage());
             return false;
         }
     }
